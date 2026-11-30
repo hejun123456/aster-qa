@@ -301,7 +301,7 @@ export const pages: Record<string, string> = {
     'Turn on the switch below to split into per-system executions and start running on save.',
   跨系统可留空: 'Leave blank for cross-system',
   重试次数: 'Retries',
-  '跨系统任务要求每个系统都有同名环境；留空使用「默认」':
+  '跨系统任务要求每个系统都有对应的环境；留空使用「默认」':
     'Cross-system tasks require each system to have an environment with the same name; blank uses "Default"',
   质量门禁: 'Quality gate',
   '最低通过率 (%)': 'Minimum pass rate (%)',
@@ -464,6 +464,13 @@ export const pages: Record<string, string> = {
   '执行器: {status}': 'Runner: {status}',
   重新解析: 'Re-parse',
   取消执行: 'Cancel run',
+  强制结束: 'Force finish',
+  '强制结束这次执行？': 'Force finish this run?',
+  '执行器在线时会先终止进程；执行器已失联时直接把记录置为失败。已经产生的用例结果会保留。':
+    'If the runner is online it kills the process first; if the runner is gone the record is marked failed right away. Case results already produced are kept.',
+  '执行已强制结束': 'Run force-finished',
+  '已请求取消，执行器在线，会在几秒内终止进程':
+    'Cancellation requested; the runner is online and will terminate the process within seconds',
   返回列表: 'Back to list',
   执行报错: 'Run error',
   '执行进度（每 3 秒自动刷新）': 'Run progress (refreshes every 3 seconds)',
@@ -613,4 +620,5 @@ export const pages: Record<string, string> = {
   '浏览器代理（可选）': 'Browser proxy (optional)',
   '只应用于该环境的浏览器出站流量，例如 http://host.docker.internal:8889；不影响模型和数据库连接。':
     'Applies only to browser egress for this environment, e.g. http://host.docker.internal:8889; model and database connections are not affected.',
+  '执行器还没有探测过该环境': 'The executor has not probed this environment yet',
 };

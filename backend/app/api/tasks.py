@@ -262,6 +262,19 @@ async def _task_project_ids(db, task: TestTask) -> set[uuid.UUID]:
     return ids
 
 
+async def _bind_task_environment(task: TestTask, environments: dict) -> None:
+    """任务按环境编码绑定；跨系统时各系统的编码必须一致。"""
+    codes = {env.code for env in environments.values()}
+    if len(codes) > 1:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "各系统的环境编码不一致，请先在环境列表里对齐",
+        )
+    task.environment_code = codes.pop()
+    # 名字只是展示快照，改名时由环境接口统一刷新
+    task.environment_name = next(iter(environments.values())).name
+
+
 @router.post("/api/teams/{team_id}/tasks", status_code=status.HTTP_201_CREATED)
 async def create_task(
     team_id: uuid.UUID, body: TaskCreate, user: CurrentUser, db: DbSession
@@ -358,13 +371,18 @@ async def create_task(
     db.add(task)
     await db.flush()
 
-    if task.environment_name and project_ids:
+    if project_ids and (body.environment_code or task.environment_name):
         try:
-            await resolve_run_environments(
-                db, task, project_ids, environment_name=task.environment_name
+            environments = await resolve_run_environments(
+                db,
+                task,
+                project_ids,
+                environment_code=body.environment_code,
+                environment_name=task.environment_name,
             )
         except ValueError as exc:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+        await _bind_task_environment(task, environments)
 
     case_count, feature_count = await attach_features(
         db, task, body.feature_ids, body.case_ids
@@ -425,15 +443,25 @@ async def update_task(
     data = body.model_dump(exclude_unset=True)
     if "environment_name" in data:
         data["environment_name"] = (data["environment_name"] or "").strip() or None
+    if "environment_name" in data or "environment_code" in data:
+        # 只认本次请求里出现的字段：显式传 null 才算清空，回到各系统默认环境
+        code = data.get("environment_code") if "environment_code" in data else None
+        name = data.get("environment_name") if "environment_name" in data else None
         project_ids = await _task_project_ids(db, task)
-        if data["environment_name"] and project_ids:
+        if (code or name) and project_ids:
             try:
-                await resolve_run_environments(
-                    db, task, project_ids, environment_name=data["environment_name"]
+                environments = await resolve_run_environments(
+                    db, task, project_ids, environment_code=code, environment_name=name
                 )
             except ValueError as exc:
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+            await _bind_task_environment(task, environments)
+        else:
+            task.environment_code = None
+            task.environment_name = None
     for field, value in data.items():
+        if field == "environment_code":
+            continue  # 已经解析成绑定关系
         setattr(task, field, value)
     await db.commit()
     await db.refresh(task)

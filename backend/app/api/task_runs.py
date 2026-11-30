@@ -28,15 +28,25 @@ async def run_task(
     if task.status in {"queued", "running"}:
         raise HTTPException(status.HTTP_409_CONFLICT, "该任务已有执行在进行中")
     # 一个环境一条执行记录（批次）：批次是用户视角的一次执行，环境不同就是两件事
-    names: list[str | None] = []
+    # 编码优先：环境改名后界面传编码，老调用仍可以传名字
+    selections: list[tuple[str | None, str | None]] = []
+    for code in (body.environment_codes if body else []):
+        cleaned = code.strip()
+        if cleaned and all(cleaned != c for c, _ in selections):
+            selections.append((cleaned, None))
     for name in (body.environment_names if body else []):
         cleaned = name.strip()
-        if cleaned and cleaned not in names:
-            names.append(cleaned)
+        if cleaned and all(cleaned != c for c, _ in selections):
+            selections.append((None, cleaned))
     batches = []
-    for env_name in names or [None]:
+    for code, env_name in selections or [(None, None)]:
         batch, runs = await spawn_runs(
-            db, task, user, trigger="manual", environment_name=env_name
+            db,
+            task,
+            user,
+            trigger="manual",
+            environment_name=env_name,
+            environment_code=code,
         )
         batches.append(
             {

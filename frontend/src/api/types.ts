@@ -339,6 +339,8 @@ export interface Task {
   status: TaskStatus;
   retry_count: number;
   environment_name: string | null;
+  /** 任务绑定的环境编码（默认环境为 default） */
+  environment_code: string | null;
   gate_enabled: boolean;
   gate_min_pass_rate: number | null;
   gate_fail_on_p0: boolean;
@@ -724,11 +726,17 @@ export interface Environment {
   id: string;
   project_id: string;
   name: string;
+  /** 不可变编码：任务按它绑定环境，改名不影响执行 */
+  code: string;
   base_url: string | null;
   /** 该环境浏览器出站代理，例如 http://host.docker.internal:8889 */
   proxy_url: string | null;
   is_default: boolean;
   variables: EnvironmentVariable[];
+  /** 最近一次执行器侧探测结果；还没探过时为 null */
+  health_ok: boolean | null;
+  health_checked_at: string | null;
+  health_message: string | null;
 }
 
 export interface EnvironmentVariableInput {

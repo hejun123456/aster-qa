@@ -3,17 +3,18 @@
 import uuid
 
 from fastapi import APIRouter, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from ..config import get_settings
 from ..crypto import encrypt_secret
 from ..deps import CurrentUser, DbSession, require_project_access, require_team_role
 from ..environments import (
-    DEFAULT_ENVIRONMENT,
     ensure_default_environment,
+    next_environment_code,
     validate_variable_key,
 )
 from ..models import (
+    EnvironmentProbe,
     Project,
     ProjectEnvironment,
     ProjectEnvironmentVariable,
@@ -66,15 +67,41 @@ async def _variables(db, environment_id: uuid.UUID) -> list[EnvironmentVariableO
     ]
 
 
-async def _env_out(db, env: ProjectEnvironment) -> EnvironmentOut:
+async def _latest_probes(db, environment_ids) -> dict[uuid.UUID, EnvironmentProbe]:
+    """每个环境取最近一次已完成的探测，环境列表用它显示畅通状态。"""
+    if not environment_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(EnvironmentProbe)
+            .where(
+                EnvironmentProbe.environment_id.in_(environment_ids),
+                EnvironmentProbe.finished_at.is_not(None),
+            )
+            .distinct(EnvironmentProbe.environment_id)
+            .order_by(
+                EnvironmentProbe.environment_id, EnvironmentProbe.finished_at.desc()
+            )
+        )
+    ).scalars()
+    return {row.environment_id: row for row in rows}
+
+
+async def _env_out(
+    db, env: ProjectEnvironment, health: EnvironmentProbe | None = None
+) -> EnvironmentOut:
     return EnvironmentOut(
         id=env.id,
         project_id=env.project_id,
         name=env.name,
+        code=env.code,
         base_url=env.base_url,
         proxy_url=env.proxy_url,
         is_default=env.is_default,
         variables=await _variables(db, env.id),
+        health_ok=health.ok if health is not None else None,
+        health_checked_at=health.finished_at if health is not None else None,
+        health_message=health.message if health is not None else None,
     )
 
 
@@ -99,7 +126,8 @@ async def list_environments(
             )
         ).scalars()
     )
-    return [await _env_out(db, row) for row in rows]
+    health = await _latest_probes(db, [row.id for row in rows])
+    return [await _env_out(db, row, health.get(row.id)) for row in rows]
 
 
 @router.get("/api/teams/{team_id}/environments", response_model=list[EnvironmentOut])
@@ -117,7 +145,8 @@ async def list_team_environments(
             )
         ).scalars()
     )
-    return [await _env_out(db, row) for row in rows]
+    health = await _latest_probes(db, [row.id for row in rows])
+    return [await _env_out(db, row, health.get(row.id)) for row in rows]
 
 
 @router.post(
@@ -136,8 +165,6 @@ async def create_environment(
     if project is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "系统不存在")
     name = body.name.strip()
-    if name == DEFAULT_ENVIRONMENT:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "「默认」环境已存在")
     exists = (
         await db.execute(
             select(ProjectEnvironment.id).where(
@@ -151,6 +178,7 @@ async def create_environment(
     env = ProjectEnvironment(
         project_id=project_id,
         name=name,
+        code=await next_environment_code(db, project_id, name),
         base_url=(body.base_url or "").strip() or None,
         proxy_url=(body.proxy_url or "").strip() or None,
         is_default=False,
@@ -171,21 +199,7 @@ async def update_environment(
 ) -> EnvironmentOut:
     env, project = await _require_env(db, environment_id, user, "admin")
     if body.name is not None and body.name.strip() != env.name:
-        if env.is_default:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "默认环境不能改名")
         new_name = body.name.strip()
-        used = (
-            await db.execute(
-                select(TestTask.id).where(
-                    TestTask.team_id == project.team_id,
-                    TestTask.environment_name == env.name,
-                )
-            )
-        ).first()
-        if used is not None:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT, "仍有任务在使用这个环境名，不能改名"
-            )
         duplicate = (
             await db.execute(
                 select(ProjectEnvironment.id).where(
@@ -198,6 +212,15 @@ async def update_environment(
         if duplicate is not None:
             raise HTTPException(status.HTTP_409_CONFLICT, "同名环境已存在")
         env.name = new_name
+        # 任务按 code 绑定，改名只同步展示用的名字快照
+        await db.execute(
+            update(TestTask)
+            .where(
+                TestTask.team_id == project.team_id,
+                TestTask.environment_code == env.code,
+            )
+            .values(environment_name=new_name)
+        )
 
     if body.base_url is not None:
         if env.is_default:

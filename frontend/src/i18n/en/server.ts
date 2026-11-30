@@ -57,9 +57,6 @@ export const server: Record<string, string> = {
   '系统不存在': 'System not found',
   '「默认」环境已存在': 'The "Default" environment already exists',
   '同名环境已存在': 'An environment with this name already exists',
-  '默认环境不能改名': 'The default environment cannot be renamed',
-  '仍有任务在使用这个环境名，不能改名':
-    'Tasks still use this environment name; cannot rename',
   '默认环境的地址跟随系统 Base URL，请到系统设置修改':
     'The default environment URL follows the system Base URL. Change it in system settings',
   '默认环境不能删除': 'The default environment cannot be deleted',

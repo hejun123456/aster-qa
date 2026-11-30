@@ -439,6 +439,7 @@ async def spawn_runs(
     case_ids: list[uuid.UUID] | None = None,
     parent_batch_id: uuid.UUID | None = None,
     environment_name: str | None = None,
+    environment_code: str | None = None,
     created_by_id: uuid.UUID | None = None,
     created_by_token_id: uuid.UUID | None = None,
 ) -> tuple[RunBatch, list[Run]]:
@@ -508,10 +509,15 @@ async def spawn_runs(
         except RuntimeError as exc:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
 
-    env_name = (environment_name or task.environment_name or "").strip() or DEFAULT_ENVIRONMENT
+    # 显式指定（界面选了环境）才按名字/编码覆盖；否则用任务绑定的编码
+    env_name = (environment_name or "").strip() or None
     try:
         environments = await resolve_run_environments(
-            db, task, set(groups), environment_name=env_name
+            db,
+            task,
+            set(groups),
+            environment_name=env_name,
+            environment_code=environment_code,
         )
     except ValueError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
@@ -525,7 +531,9 @@ async def spawn_runs(
         name=task.name,
         trigger=trigger,
         parent_batch_id=parent_batch_id,
-        environment_name=env_name,
+        # 界面没选环境时用解析到的默认环境名字做展示快照
+        environment_name=env_name
+        or environments[min(environments, key=str)].name,
         created_by=user.id if user else created_by_id,
         created_by_token_id=created_by_token_id,
     )

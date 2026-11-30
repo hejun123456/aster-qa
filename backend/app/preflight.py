@@ -1,6 +1,8 @@
 """执行前预检：把「点了执行才失败」的问题提前说清楚。"""
 
 import asyncio
+import time
+import uuid
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
 
@@ -9,11 +11,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .api.task_common import resolve_run_groups
+from .browser_proxy import resolve_browser_proxy
 from .config import get_settings
 from .environments import EnvironmentResolutionError, resolve_run_environments
 from .modelconfig import missing_fields
 from .models import (
+    EnvironmentProbe,
     Project,
+    ProjectEnvironment,
     ProjectModelConfig,
     ProjectModelHealth,
     TestTask,
@@ -22,6 +27,11 @@ from .models import (
 from .quota import project_month_usage
 
 _PROBE_TIMEOUT = 5.0
+# 执行器探活要起浏览器，留给它和 worker 轮询的时间。内网门户首屏可能十几秒
+# （有一个 35MB 的前端包），所以按「慢页面」给预算。
+_EXECUTOR_PROBE_WAIT = 30.0
+# 这么久之内探过的结果直接复用：探活循环每 5 分钟一轮，预检通常不用等
+_PROBE_FRESH_SECONDS = 600
 
 
 def _check(
@@ -75,22 +85,156 @@ async def _probe_url(client: httpx.AsyncClient, url: str | None) -> tuple[bool, 
         return False, f"被测地址不可访问：{type(exc).__name__}"
 
 
+def probe_reusable(
+    row: EnvironmentProbe | None, url: str, fresh_after: datetime
+) -> bool:
+    """同一个地址、最近探过、已有结论 —— 预检直接复用，不重复排队。"""
+    return bool(
+        row is not None
+        and row.finished_at is not None
+        and row.finished_at >= fresh_after
+        and row.url == url
+    )
+
+
+async def _executor_probe_checks(
+    db: AsyncSession,
+    project_ids: set[uuid.UUID],
+    environments: dict,
+    project_urls: dict,
+    project_names: dict,
+) -> list[dict]:
+    """被测地址检查：能复用最近的探测结果就复用，否则排给执行器现场探。"""
+    early: dict[uuid.UUID, tuple[bool, str]] = {}
+    targets: list[tuple[uuid.UUID, ProjectEnvironment, str]] = []
+    for project_id in sorted(project_ids, key=str):
+        env = environments.get(project_id)
+        url = (env.base_url if env is not None else None) or project_urls.get(project_id)
+        if not url:
+            early[project_id] = (False, "没有配置被测地址")
+            continue
+        if env is None:
+            # 环境解析失败，没有环境记录可挂，只能平台直连，结果仅供参考
+            async with httpx.AsyncClient(
+                timeout=_PROBE_TIMEOUT, trust_env=False, follow_redirects=False
+            ) as client:
+                early[project_id] = await _probe_url(client, url)
+            continue
+        targets.append((project_id, env, url))
+
+    results: dict[uuid.UUID, tuple[bool, str]] = {}
+    pending: list[tuple[uuid.UUID, EnvironmentProbe]] = []
+    if targets:
+        fresh_after = datetime.now(UTC) - timedelta(seconds=_PROBE_FRESH_SECONDS)
+        latest = {
+            row.environment_id: row
+            for row in (
+                await db.execute(
+                    select(EnvironmentProbe)
+                    .where(
+                        EnvironmentProbe.environment_id.in_(
+                            [env.id for _, env, _ in targets]
+                        ),
+                        EnvironmentProbe.finished_at.is_not(None),
+                    )
+                    .distinct(EnvironmentProbe.environment_id)
+                    .order_by(
+                        EnvironmentProbe.environment_id,
+                        EnvironmentProbe.finished_at.desc(),
+                    )
+                )
+            ).scalars()
+        }
+        for project_id, env, url in targets:
+            row = latest.get(env.id)
+            if (
+                row is not None
+                and row.finished_at is not None
+                and probe_reusable(row, url, fresh_after)
+            ):
+                age = int(
+                    (datetime.now(UTC) - row.finished_at).total_seconds() // 60
+                )
+                when = "刚刚" if age < 1 else f"{age} 分钟前"
+                results[project_id] = (
+                    bool(row.ok),
+                    f"{when}的探测结果：{row.message or '没有结论'}",
+                )
+                continue
+            fresh = EnvironmentProbe(
+                environment_id=env.id,
+                url=url,
+                proxy_url=resolve_browser_proxy(url, env.proxy_url),
+            )
+            db.add(fresh)
+            pending.append((project_id, fresh))
+
+    if pending:
+        await db.commit()
+        remaining = {row.id for _, row in pending}
+        deadline = time.monotonic() + _EXECUTOR_PROBE_WAIT
+        while remaining and time.monotonic() < deadline:
+            await asyncio.sleep(0.4)
+            rows = (
+                await db.execute(
+                    select(EnvironmentProbe)
+                    .where(
+                        EnvironmentProbe.id.in_(remaining),
+                        EnvironmentProbe.finished_at.is_not(None),
+                    )
+                    # 这些行是本事务里刚插入的，不刷新会一直读到 pending 快照
+                    .execution_options(populate_existing=True)
+                )
+            ).scalars()
+            for row in rows:
+                remaining.discard(row.id)
+        for project_id, row in pending:
+            results[project_id] = (
+                bool(row.ok),
+                row.message
+                or f"执行器 {int(_EXECUTOR_PROBE_WAIT)} 秒内没有回报探测结果（可能没有空闲执行器）",
+            )
+
+    checks: list[dict] = []
+    for project_id in sorted(project_ids, key=str):
+        if project_id in early:
+            ok, message = early[project_id]
+        else:
+            ok, message = results.get(project_id, (False, "没有得到探测结果"))
+        checks.append(
+            _check(
+                "base_url",
+                ok,
+                message,
+                severity="warning",
+                overridable=True,
+                project_id=project_id,
+                project_name=project_names.get(project_id),
+            )
+        )
+    return checks
+
+
 async def run_preflight(
-    db: AsyncSession, task: TestTask, *, environment_name: str | None = None
+    db: AsyncSession,
+    task: TestTask,
+    *,
+    environment_name: str | None = None,
+    environment_code: str | None = None,
 ) -> dict:
     settings = get_settings()
     project_ids = set(await resolve_run_groups(db, task))
     checks: list[dict] = []
-    environment_name = (
-        environment_name or task.environment_name or ""
-    ).strip() or "默认"
+    # 界面选了环境就用它；没选就按任务绑定的编码，展示用任务的名字快照
+    requested_name = (environment_name or "").strip() or None
+    label = requested_name or task.environment_name or "默认"
 
     if not project_ids:
         checks.append(_check("cases", False, "任务下没有可执行的用例"))
         return {
             "checks": checks,
             "can_run": False,
-            "environment_name": environment_name,
+            "environment_name": label,
         }
 
     checks.append(
@@ -100,10 +244,16 @@ async def run_preflight(
     environments = {}
     try:
         environments = await resolve_run_environments(
-            db, task, project_ids, environment_name=environment_name
+            db,
+            task,
+            project_ids,
+            environment_name=requested_name,
+            environment_code=environment_code,
         )
+        if requested_name is None:
+            label = next(iter(environments.values())).name
         checks.append(
-            _check("environment", True, f"环境「{environment_name}」在所选系统下都存在")
+            _check("environment", True, f"环境「{label}」在所选系统下都存在")
         )
     except EnvironmentResolutionError as exc:
         checks.append(_check("environment", False, str(exc)))
@@ -212,29 +362,7 @@ async def run_preflight(
                 )
             )
 
-    # 被测地址：并行探测，避免串行等待
-    async with httpx.AsyncClient(
-        timeout=_PROBE_TIMEOUT, trust_env=False, follow_redirects=False
-    ) as client:
-        async def probe(project_id):
-            env = environments.get(project_id)
-            url = (env.base_url if env is not None else None) or project_urls.get(project_id)
-            ok, message = await _probe_url(client, url)
-            checks.append(
-                _check(
-                    "base_url",
-                    ok,
-                    message,
-                    severity="warning",
-                    overridable=True,
-                    project_id=project_id,
-                    project_name=project_names.get(project_id),
-                )
-            )
-
-        await asyncio.gather(*(probe(pid) for pid in sorted(project_ids, key=str)))
-
-    # 执行器在线
+    # 执行器在线（被测地址探活要靠它）
     stale_before = datetime.now(UTC) - timedelta(seconds=settings.worker_stale_seconds)
     online = (
         await db.execute(
@@ -249,8 +377,41 @@ async def run_preflight(
         )
     )
 
+    # 被测地址：有执行器就让执行器开无头浏览器去探 —— 只有它才走环境代理，
+    # 看到的结果才等于执行时看到的；没有执行器才退回平台直连。
+    if online is not None:
+        checks.extend(
+            await _executor_probe_checks(
+                db, project_ids, environments, project_urls, project_names
+            )
+        )
+    else:
+        async with httpx.AsyncClient(
+            timeout=_PROBE_TIMEOUT, trust_env=False, follow_redirects=False
+        ) as client:
+
+            async def probe(project_id):
+                env = environments.get(project_id)
+                url = (env.base_url if env is not None else None) or project_urls.get(
+                    project_id
+                )
+                ok, message = await _probe_url(client, url)
+                checks.append(
+                    _check(
+                        "base_url",
+                        ok,
+                        message,
+                        severity="warning",
+                        overridable=True,
+                        project_id=project_id,
+                        project_name=project_names.get(project_id),
+                    )
+                )
+
+            await asyncio.gather(*(probe(pid) for pid in sorted(project_ids, key=str)))
+
     return {
         "checks": checks,
         "can_run": summarize_checks(checks),
-        "environment_name": environment_name,
+        "environment_name": label,
     }

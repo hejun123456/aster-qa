@@ -6,6 +6,7 @@
 
 import asyncio
 import logging
+import time
 import uuid
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -18,6 +19,7 @@ from .api.task_common import active_task_ids, spawn_runs
 from .config import get_settings
 from .db import SessionLocal
 from .models import TaskSchedule, TestTask
+from .recovery import recover_stale_runs
 
 log = logging.getLogger("scheduler")
 
@@ -131,9 +133,19 @@ async def run_due_schedules() -> int:
 
 async def scheduler_loop() -> None:
     settings = get_settings()
+    last_recovery = 0.0
     while True:
         try:
             await run_due_schedules()
+            # worker 自己每 60 秒也会回收，但所有 worker 都卡死时没人做；API 兜底，
+            # 否则执行记录会永远停在「执行中」。
+            now = time.monotonic()
+            if now - last_recovery >= 60:
+                last_recovery = now
+                async with SessionLocal() as db:
+                    recovered = await recover_stale_runs(db)
+                if recovered:
+                    log.warning("回收了 %d 个失联 worker 的执行", recovered)
         except asyncio.CancelledError:
             raise
         except Exception:

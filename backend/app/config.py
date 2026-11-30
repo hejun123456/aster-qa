@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     # 通知里拼报告链接用；留空则只发相对路径
     public_base_url: str = ""
 
+    # 浏览器出口代理的内置路由：主机或通配符=代理地址，逗号分隔。
+    # 代理属于部署信息，客户不需要也不应该在环境里配。
+    #   例：10.128.18.201=http://127.0.0.1:8889,*.corp.example=http://127.0.0.1:8890
+    browser_proxy_routes: str = ""
+
     @property
     def runner_path(self) -> Path:
         p = Path(self.runner_dir)

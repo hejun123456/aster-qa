@@ -24,9 +24,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import and_, delete, exists, func, or_, select, update
+from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.orm import aliased
 
+from app import url_probe as probe_mod
+from app.browser_proxy import resolve_browser_proxy
 from app.case_versions import snapshot_case
 from app.config import get_settings
 from app.datasources import (
@@ -44,6 +46,7 @@ from app.modelconfig import missing_fields
 from app.models import (
     AppSetting,
     CaseResult,
+    EnvironmentProbe,
     Feature,
     Project,
     ProjectEnvironment,
@@ -62,6 +65,7 @@ from app.models import (
 )
 from app.project_files import referenced_file_keys, resolve_storage_path
 from app.quality_gate import evaluate_gate
+from app.recovery import recover_stale_runs
 from app.run_dependencies import (
     ensure_flow_result,
     resolve_run_dependents,
@@ -87,6 +91,10 @@ WORKER_STALE_SECONDS = max(30, int(os.environ.get("WORKER_STALE_SECONDS", "90"))
 SESSION_CHECK_GRACE_SECONDS = max(
     0, int(os.environ.get("SESSION_CHECK_GRACE_SECONDS", "120"))
 )
+# 环境列表的畅通状态：这么久没有新结果就再探一次
+PROBE_REFRESH_SECONDS = max(60, int(os.environ.get("PROBE_REFRESH_SECONDS", "300")))
+# 探测认领后没回写（worker 中途挂了）就允许别人重领
+PROBE_CLAIM_STALE_SECONDS = 60
 # 认领闸门的 advisory lock key：让「数活跃 run + 认领」在一个锁里完成
 CLAIM_LOCK_KEY = 0x4153544551  # "ASTEQ"
 _stopping = asyncio.Event()
@@ -518,7 +526,7 @@ async def prepare_session(
             session_state=None,
             save_path=temp,
             data_sources=data_sources,
-            proxy_url=env_row.proxy_url,
+            proxy_url=resolve_browser_proxy(base_url, env_row.proxy_url),
         )
         # 登录动作可能已经成功，只是落地页不符合登录用例的最后一条断言（例如门户首页
         # 404）。有检查用例时先保留这份 storageState，交给检查用例判断能否使用。
@@ -564,7 +572,7 @@ async def prepare_session(
             session_state=cache_path,
             save_path=None,
             data_sources=data_sources,
-            proxy_url=env_row.proxy_url,
+            proxy_url=resolve_browser_proxy(base_url, env_row.proxy_url),
         )
 
     state = await current_state()
@@ -592,7 +600,7 @@ async def prepare_session(
         # 缓存看起来有效，但登录后页面打不开：进入刷新流程
 
     try:
-        with session_mod.session_lock(runner_root, config.project_id, env_row.id):
+        async with session_mod.session_lock(runner_root, config.project_id, env_row.id):
             state = await current_state()
             if not force_refresh and valid(state) and check_case is None:
                 if state is not None:
@@ -621,7 +629,7 @@ async def prepare_session(
                     session_state=cache_path,
                     save_path=None,
                     data_sources=data_sources,
-                    proxy_url=env_row.proxy_url,
+                    proxy_url=resolve_browser_proxy(base_url, env_row.proxy_url),
                 )
                 if not check_ok:
                     ok, error = await refresh(allow_partial=False)
@@ -1135,7 +1143,9 @@ async def process(run_id: uuid.UUID) -> None:
             max_download_bytes=settings.max_download_bytes,
             session_state=session_state_path,
             data_sources=data_sources,
-            proxy_url=env_row.proxy_url if env_row is not None else None,
+            proxy_url=resolve_browser_proxy(
+                base_url, env_row.proxy_url if env_row is not None else None
+            ),
         ),
         timeout_ms=timeout_ms,
         poll_cancel=poll_cancel,
@@ -1477,65 +1487,6 @@ async def _deregister_worker() -> None:
         log.exception("worker 注销失败（心跳过期后会被自动清理）")
 
 
-async def recover_interrupted(db) -> int:
-    """只清理「拥有者已失联」的 run。
-
-    多 worker 下不能像以前那样把全库 running 都标失败 —— 那会在新 worker 启动时
-    误杀其他 worker 正在跑的任务。判断依据是 worker_heartbeats：拥有者不在存活
-    窗口内，才允许恢复。老数据没有 owner，按 started_at 是否超过失联窗口处理。
-    """
-    cutoff = datetime.now(UTC) - timedelta(seconds=WORKER_STALE_SECONDS)
-    alive = select(WorkerHeartbeat.id).where(WorkerHeartbeat.heartbeat_at >= cutoff)
-    owned_by_dead = and_(
-        Run.owner_worker_id.is_not(None),
-        Run.owner_worker_id.notin_(alive),
-    )
-    legacy_stale = and_(
-        Run.owner_worker_id.is_(None),
-        or_(Run.started_at.is_(None), Run.started_at < cutoff),
-    )
-    stuck = list(
-        (
-            await db.execute(
-                select(Run.id).where(
-                    Run.status.in_(OCCUPYING_STATUSES),
-                    or_(owned_by_dead, legacy_stale),
-                )
-            )
-        ).scalars()
-    )
-
-    # 顺手清掉一天前的历史心跳，表不会无限长
-    await db.execute(
-        delete(WorkerHeartbeat).where(
-            WorkerHeartbeat.heartbeat_at < datetime.now(UTC) - timedelta(days=1)
-        )
-    )
-    if not stuck:
-        await db.commit()
-        return 0
-
-    affected = list(
-        (
-            await db.execute(select(Run.task_id).where(Run.id.in_(stuck)).distinct())
-        ).scalars()
-    )
-    await db.execute(
-        update(Run)
-        .where(Run.id.in_(stuck))
-        .values(
-            status="failed",
-            ended_at=datetime.now(UTC),
-            error_message="worker 失联，本次执行被中断",
-        )
-    )
-    await sweep_blocked_dependents(db)
-    for task_id in affected:
-        await refresh_task_status(db, task_id)
-    await db.commit()
-    return len(stuck)
-
-
 async def read_global_limit() -> int:
     """读全局并发上限；读不到就退回环境变量/默认值。
 
@@ -1577,6 +1528,117 @@ async def worker_loop(slot: int, stop_evt: asyncio.Event) -> None:
             await asyncio.sleep(2)
 
 
+async def _enqueue_due_probes(db) -> int:
+    """给「已经很久没探测过」的环境排一次探测，环境列表的灯才能一直新鲜。
+
+    shortcut: 探测在一个循环里串行跑，环境很多（几十个以上）时一轮刷新会被拉长，
+    到时再按环境分组做并发。
+    """
+    cutoff = datetime.now(UTC) - timedelta(seconds=PROBE_REFRESH_SECONDS)
+    busy = select(EnvironmentProbe.environment_id).where(
+        EnvironmentProbe.finished_at.is_(None)
+    )
+    fresh = select(EnvironmentProbe.environment_id).where(
+        EnvironmentProbe.finished_at >= cutoff
+    )
+    envs = list(
+        (
+            await db.execute(
+                select(ProjectEnvironment).where(
+                    ProjectEnvironment.base_url.is_not(None),
+                    ProjectEnvironment.base_url != "",
+                    ProjectEnvironment.id.notin_(busy),
+                    ProjectEnvironment.id.notin_(fresh),
+                )
+            )
+        ).scalars()
+    )
+    for env in envs:
+        db.add(
+            EnvironmentProbe(
+                environment_id=env.id,
+                url=env.base_url,
+                proxy_url=resolve_browser_proxy(env.base_url, env.proxy_url),
+            )
+        )
+    # 只留最近两天的结果，够界面看状态和排查，不至于无限长
+    await db.execute(
+        delete(EnvironmentProbe).where(
+            EnvironmentProbe.finished_at < datetime.now(UTC) - timedelta(days=2)
+        )
+    )
+    await db.commit()
+    return len(envs)
+
+
+async def _claim_probe(db) -> tuple[uuid.UUID, str, str | None] | None:
+    stale = datetime.now(UTC) - timedelta(seconds=PROBE_CLAIM_STALE_SECONDS)
+    row = (
+        await db.execute(
+            select(EnvironmentProbe)
+            .where(
+                EnvironmentProbe.finished_at.is_(None),
+                or_(EnvironmentProbe.claimed_at.is_(None), EnvironmentProbe.claimed_at < stale),
+            )
+            .order_by(EnvironmentProbe.requested_at)
+            .limit(1)
+            .with_for_update(skip_locked=True)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        return None
+    row.claimed_at = datetime.now(UTC)
+    row.worker_id = WORKER_ID
+    job = (row.id, row.url, row.proxy_url)
+    await db.commit()
+    return job
+
+
+async def probe_loop() -> None:
+    """独立循环做环境探活：起浏览器要一两秒，不能占执行槽位。"""
+    last_sweep = 0.0
+    while not _stopping.is_set():
+        try:
+            now = time.monotonic()
+            if now - last_sweep >= 60:
+                last_sweep = now
+                async with SessionLocal() as db:
+                    queued = await _enqueue_due_probes(db)
+                if queued:
+                    log.info("环境探活入队 %d 个", queued)
+            async with SessionLocal() as db:
+                job = await _claim_probe(db)
+            if job is None:
+                try:
+                    await asyncio.wait_for(_stopping.wait(), timeout=IDLE_POLL_SECONDS)
+                except TimeoutError:
+                    pass
+                continue
+            probe_id, url, proxy_url = job
+            result = await probe_mod.run_probe(
+                get_settings().runner_path, url, proxy_url
+            )
+            ok, message = probe_mod.describe(result)
+            async with SessionLocal() as db:
+                row = await db.get(EnvironmentProbe, probe_id)
+                if row is not None:
+                    row.finished_at = datetime.now(UTC)
+                    row.ok = ok
+                    row.message = message[:400]
+                    row.http_status = result.get("status")
+                    row.title = (result.get("title") or "")[:300] or None
+                    row.body_len = int(result.get("bodyLen") or 0)
+                    row.error = (result.get("error") or "")[:400] or None
+                    await db.commit()
+            if not ok:
+                log.warning("环境探活失败 %s：%s", url, message)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            log.exception("环境探活异常，2 秒后继续")
+            await asyncio.sleep(2)
+
+
 async def supervise_slots() -> None:
     """按全局上限和我这个 worker 的槽位上限增减并发槽位。
 
@@ -1594,7 +1656,7 @@ async def supervise_slots() -> None:
             if now - last_recovery >= 60:
                 try:
                     async with SessionLocal() as db:
-                        recovered = await recover_interrupted(db)
+                        recovered = await recover_stale_runs(db, WORKER_STALE_SECONDS)
                     if recovered:
                         log.warning("恢复了 %d 个失联 worker 的 run", recovered)
                     # 安全网：补做阻塞传播 + 收尾那些已经全部终态但没发通知的批次
@@ -1642,6 +1704,7 @@ async def main() -> None:
     settings = get_settings()
     await _register_worker()
     heartbeat_task = asyncio.create_task(heartbeat_loop())
+    probe_task = asyncio.create_task(probe_loop())
     try:
         log.info(
             "worker %s 启动，runner=%s，每进程槽位=%d，全局上限=%d（在「测试任务」页可调，10 秒内生效）",
@@ -1652,14 +1715,15 @@ async def main() -> None:
         )
 
         async with SessionLocal() as db:
-            recovered = await recover_interrupted(db)
+            recovered = await recover_stale_runs(db, WORKER_STALE_SECONDS)
             if recovered:
                 log.warning("清理了 %d 个失联 worker 的 run", recovered)
 
         await supervise_slots()
     finally:
         heartbeat_task.cancel()
-        await asyncio.gather(heartbeat_task, return_exceptions=True)
+        probe_task.cancel()
+        await asyncio.gather(heartbeat_task, probe_task, return_exceptions=True)
         await _deregister_worker()
         log.info("worker %s 停止", WORKER_ID[:8])
         await engine.dispose()

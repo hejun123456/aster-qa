@@ -18,5 +18,8 @@ async def preflight(
 ) -> dict:
     task = await require_task(db, task_id, user)
     return await run_preflight(
-        db, task, environment_name=body.environment_name if body else None
+        db,
+        task,
+        environment_name=body.environment_name if body else None,
+        environment_code=body.environment_code if body else None,
     )

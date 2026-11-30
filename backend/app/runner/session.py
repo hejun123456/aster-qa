@@ -1,12 +1,13 @@
 """登录会话缓存的路径、原子写入和跨进程锁。"""
 
+import asyncio
 import fcntl
 import hashlib
 import json
 import os
 import shutil
 import uuid
-from contextlib import contextmanager
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 
@@ -73,16 +74,25 @@ def remove_project_sessions(runner_root: Path, project_id: uuid.UUID) -> None:
         shutil.rmtree(target, ignore_errors=True)
 
 
-@contextmanager
-def session_lock(
+@asynccontextmanager
+async def session_lock(
     runner_root: Path, project_id: uuid.UUID, environment_id: uuid.UUID
 ):
-    """同一项目/环境只允许一个 worker 刷新会话。"""
+    """同一项目/环境只允许一个 worker 刷新会话。
+
+    登录用例要跑几十秒到几分钟，所以必须异步等锁：阻塞 flock 会冻住整个 worker
+    事件循环（心跳、子进程回收全停），两个槽位抢同一环境时直接自锁死。
+    """
     directory = session_dir(runner_root, project_id, environment_id)
     directory.mkdir(parents=True, exist_ok=True)
     lock_path = directory / ".lock"
     with lock_path.open("w") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                await asyncio.sleep(0.5)
         try:
             yield
         finally:

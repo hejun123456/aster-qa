@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   App,
+  Badge,
   Button,
   Checkbox,
   Form,
@@ -13,6 +14,7 @@ import {
   Switch,
   Table,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -26,6 +28,7 @@ import {
 } from '../api/environments';
 import { apiError } from '../api/client';
 import { t } from '../i18n';
+import { fmtDateTime } from '../lib/format';
 import EnvironmentDataSourcesModal from './EnvironmentDataSourcesModal';
 import EnvironmentFilesModal from './EnvironmentFilesModal';
 import EnvironmentSessionModal from './EnvironmentSessionModal';
@@ -252,6 +255,23 @@ function VariablesModal({
   );
 }
 
+/** 环境畅通状态灯：执行器用无头浏览器探过才有值。 */
+function HealthDot({ env }: { env: Environment }) {
+  const title =
+    env.health_ok === null
+      ? t('执行器还没有探测过该环境')
+      : `${t(env.health_message ?? '')} · ${fmtDateTime(env.health_checked_at)}`;
+  return (
+    <Tooltip title={title}>
+      <Badge
+        status={
+          env.health_ok === null ? 'default' : env.health_ok ? 'success' : 'warning'
+        }
+      />
+    </Tooltip>
+  );
+}
+
 /** 系统环境与变量管理卡片。 */
 export default function EnvironmentsCard({ projectId }: { projectId: string }) {
   const { message } = App.useApp();
@@ -268,6 +288,8 @@ export default function EnvironmentsCard({ projectId }: { projectId: string }) {
     queryKey: ['environments', projectId],
     queryFn: () => getProjectEnvironments(projectId),
     enabled: Boolean(projectId),
+    // 畅通状态由执行器每 5 分钟刷新一次，列表跟着轮询就够了
+    refetchInterval: 60_000,
   });
 
   const openCreate = () => {
@@ -281,13 +303,12 @@ export default function EnvironmentsCard({ projectId }: { projectId: string }) {
     form.setFieldsValue({
       name: env.name,
       base_url: env.base_url,
-      proxy_url: env.proxy_url,
     });
     setFormOpen(true);
   };
 
   const save = useMutation({
-    mutationFn: (values: { name: string; base_url?: string; proxy_url?: string }) =>
+    mutationFn: (values: { name: string; base_url?: string }) =>
       editing
         ? updateEnvironment(editing.id, values)
         : createEnvironment(projectId, values),
@@ -317,7 +338,7 @@ export default function EnvironmentsCard({ projectId }: { projectId: string }) {
           {t('新建环境')}
         </Button>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          {t('任务按环境名执行；跨系统任务要求每个系统都有同名环境。')}
+          {t('任务按环境绑定；跨系统任务要求每个系统都有对应的环境。')}
         </Typography.Text>
       </Space>
       <Table
@@ -334,17 +355,13 @@ export default function EnvironmentsCard({ projectId }: { projectId: string }) {
               <Space>
                 <Typography.Text strong>{name}</Typography.Text>
                 {row.is_default && <Tag color="blue">{t('默认')}</Tag>}
+                <HealthDot env={row} />
               </Space>
             ),
           },
           {
             title: 'Base URL',
             dataIndex: 'base_url',
-            render: (value: string | null) => value || '-',
-          },
-          {
-            title: t('浏览器代理'),
-            dataIndex: 'proxy_url',
             render: (value: string | null) => value || '-',
           },
           {
@@ -402,9 +419,8 @@ export default function EnvironmentsCard({ projectId }: { projectId: string }) {
             name="name"
             label={t('环境名')}
             rules={[{ required: true, message: t('必填') }]}
-            extra={editing?.is_default ? t('默认环境不能改名') : undefined}
           >
-            <Input disabled={editing?.is_default} placeholder={t('如 staging')} />
+            <Input placeholder={t('如 staging')} />
           </Form.Item>
           <Form.Item
             name="base_url"
@@ -412,15 +428,6 @@ export default function EnvironmentsCard({ projectId }: { projectId: string }) {
             extra={editing?.is_default ? t('默认环境地址跟随系统 Base URL') : undefined}
           >
             <Input disabled={editing?.is_default} placeholder="https://staging.example.com" />
-          </Form.Item>
-          <Form.Item
-            name="proxy_url"
-            label={t('浏览器代理（可选）')}
-            tooltip={t(
-              '只应用于该环境的浏览器出站流量，例如 http://host.docker.internal:8889；不影响模型和数据库连接。',
-            )}
-          >
-            <Input placeholder="http://host.docker.internal:8889" />
           </Form.Item>
         </Form>
       </Modal>

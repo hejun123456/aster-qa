@@ -112,6 +112,12 @@ export function RunReportView({ runId, available = true }: { runId: string; avai
     enabled: available,
     retry: false,
     staleTime: 60_000,
+    // 报告转录在 run 收尾后才跑（大报告要 1~2 分钟），这期间接口返回 available=false。
+    // 不轮询的话，用户正好在这个窗口打开页面就会一直停在「报告不可用」。
+    refetchInterval: (query) =>
+      query.state.data && !query.state.data.available && query.state.dataUpdateCount < 24
+        ? 5000
+        : false,
   });
 
   if (!available) return <Empty description={t('本次执行没有可用报告')} />;
@@ -706,6 +712,10 @@ function MarkdownReport({ runId }: { runId: string }) {
     queryFn: () => getRunReportMarkdown(runId),
     retry: false,
     staleTime: 60_000,
+    refetchInterval: (query) =>
+      query.state.data && !query.state.data.available && query.state.dataUpdateCount < 24
+        ? 5000
+        : false,
   });
 
   if (isLoading) {

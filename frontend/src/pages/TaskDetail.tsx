@@ -120,7 +120,7 @@ export default function TaskDetail() {
   });
 
   const runMutation = useMutation({
-    mutationFn: (environmentNames: string[]) => runTask(tid, environmentNames),
+    mutationFn: (environmentCodes: string[]) => runTask(tid, environmentCodes),
     onSuccess: (res) => {
       const envs = res.batches.map((b) => b.environment_name).join('、');
       if (res.batches.length > 1) {
@@ -276,11 +276,11 @@ export default function TaskDetail() {
         open={preflightOpen}
         taskId={tid}
         taskName={task?.name}
-        defaultEnvironmentName={task?.environment_name ?? undefined}
+        defaultEnvironmentCode={task?.environment_code ?? undefined}
         onCancel={() => setPreflightOpen(false)}
-        onRun={(environmentNames) => {
+        onRun={(environmentCodes) => {
           setPreflightOpen(false);
-          runMutation.mutate(environmentNames);
+          runMutation.mutate(environmentCodes);
         }}
       />
 

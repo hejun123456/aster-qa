@@ -56,6 +56,11 @@ export async function cancelRun(id: string): Promise<{ status: string }> {
   return data;
 }
 
+export async function forceFinishRun(id: string): Promise<{ status: string }> {
+  const { data } = await http.post<{ status: string }>(`/api/runs/${id}/force-finish`);
+  return data;
+}
+
 export async function reparseRun(id: string): Promise<{ cases: number; ai_calls: number }> {
   const { data } = await http.post<{ cases: number; ai_calls: number }>(`/api/runs/${id}/reparse`);
   return data;

@@ -562,6 +562,7 @@ class TaskOut(BaseModel):
     status: str
     retry_count: int
     environment_name: str | None = None
+    environment_code: str | None = None
     gate_enabled: bool = False
     gate_min_pass_rate: float | None = None
     gate_fail_on_p0: bool = False
@@ -600,6 +601,7 @@ class TaskCreate(In):
     iteration_id: uuid.UUID | None = None
     retry_count: int = Field(default=0, ge=0, le=5)
     environment_name: str | None = Field(default=None, max_length=64)
+    environment_code: str | None = Field(default=None, max_length=96)
     gate_enabled: bool = False
     gate_min_pass_rate: float | None = Field(default=None, ge=0, le=1)
     gate_fail_on_p0: bool = False
@@ -616,6 +618,7 @@ class TaskUpdate(In):
     iteration_id: uuid.UUID | None = None
     retry_count: int | None = Field(default=None, ge=0, le=5)
     environment_name: str | None = Field(default=None, max_length=64)
+    environment_code: str | None = Field(default=None, max_length=96)
     gate_enabled: bool | None = None
     gate_min_pass_rate: float | None = Field(default=None, ge=0, le=1)
     gate_fail_on_p0: bool | None = None
@@ -732,10 +735,12 @@ class TaskRunIn(In):
     """勾选多个环境时，每个环境各建一条执行记录。"""
 
     environment_names: list[str] = []
+    environment_codes: list[str] = []
 
 
 class TaskPreflightIn(In):
     environment_name: str | None = Field(default=None, max_length=64)
+    environment_code: str | None = Field(default=None, max_length=96)
 
 
 class CaseIdList(In):
@@ -1198,10 +1203,15 @@ class EnvironmentOut(BaseModel):
     id: uuid.UUID
     project_id: uuid.UUID
     name: str
+    code: str
     base_url: str | None
     proxy_url: str | None = None
     is_default: bool
     variables: list[EnvironmentVariableOut] = []
+    # 最近一次执行器侧探测结果；还没探过时为 None
+    health_ok: bool | None = None
+    health_checked_at: datetime | None = None
+    health_message: str | None = None
 
 
 class EnvironmentIn(In):

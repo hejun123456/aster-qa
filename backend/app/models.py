@@ -224,6 +224,7 @@ class ProjectEnvironment(Timestamped, Base):
     __tablename__ = "project_environments"
     __table_args__ = (
         UniqueConstraint("project_id", "name", name="uq_project_environments_name"),
+        UniqueConstraint("project_id", "code", name="uq_project_environments_code"),
         Index("ix_project_environments_project", "project_id"),
         Index(
             "uq_project_environments_default",
@@ -238,6 +239,8 @@ class ProjectEnvironment(Timestamped, Base):
         PGUUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
     name: Mapped[str] = mapped_column(String(64), nullable=False)
+    # 不可变编码：任务按它绑定环境，名字只用于展示，改名不影响执行
+    code: Mapped[str] = mapped_column(String(96), nullable=False)
     base_url: Mapped[str | None] = mapped_column(String(512))
     # 该环境的浏览器出站代理（例如 http://host.docker.internal:8889）。
     # 只作用于 Chromium，不注入进程级 HTTP_PROXY，避免影响模型和数据库连接。
@@ -750,9 +753,11 @@ class TestTask(Timestamped, Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
     case_selection_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="snapshot")
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    # 环境名而不是环境 id：跨项目任务要求每个项目都有同名环境。
+    # 展示用的环境名快照；真正用于解析的是下面的 environment_code。
     # NULL = 使用各项目的「默认」环境（兼容历史任务）。
     environment_name: Mapped[str | None] = mapped_column(String(64))
+    # 真正用于解析的是编码：环境改名后任务照样能跑；NULL 表示各项目的默认环境
+    environment_code: Mapped[str | None] = mapped_column(String(96))
     # CI 质量门禁：手动执行不阻断，只影响 /api/ci 的结论
     gate_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # 0..1；NULL = 不限制通过率
@@ -1534,6 +1539,45 @@ class AppSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+
+class EnvironmentProbe(Base):
+    """一次「环境地址是否畅通」的执行器侧探测。
+
+    API 容器在 bridge 网络里，探不到走代理/VPN 的内网地址；所以由 worker 起
+    无头浏览器去打开，结果同时供执行前检查和环境列表的状态灯使用。
+    """
+
+    __tablename__ = "environment_probes"
+    __table_args__ = (
+        Index("ix_environment_probes_env_requested", "environment_id", "requested_at"),
+        # 环境列表取「每个环境最近一次结果」，没有它就是全表扫
+        Index("ix_environment_probes_env_finished", "environment_id", "finished_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    environment_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("project_environments.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    # 地址留快照：环境改了 base_url 之后，旧探测结果仍对应旧地址
+    url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    proxy_url: Mapped[str | None] = mapped_column(String(512))
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ok: Mapped[bool | None] = mapped_column(Boolean)
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    title: Mapped[str | None] = mapped_column(String(300))
+    body_len: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(String(400))
+    message: Mapped[str | None] = mapped_column(String(400))
+    worker_id: Mapped[str | None] = mapped_column(String(64))
 
 
 class WorkerHeartbeat(Base):

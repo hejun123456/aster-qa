@@ -11,10 +11,10 @@ interface Props {
   open: boolean;
   taskId: string;
   taskName?: string;
-  /** 任务配置的环境，打开时默认勾选 */
-  defaultEnvironmentName?: string;
+  /** 任务绑定的环境编码，打开时默认勾选（默认环境是 default） */
+  defaultEnvironmentCode?: string;
   onCancel: () => void;
-  onRun: (environmentNames: string[]) => void;
+  onRun: (environmentCodes: string[]) => void;
 }
 
 const severityColor: Record<string, string> = {
@@ -50,7 +50,7 @@ export default function PreflightModal({
   open,
   taskId,
   taskName,
-  defaultEnvironmentName,
+  defaultEnvironmentCode,
   onCancel,
   onRun,
 }: Props) {
@@ -58,8 +58,8 @@ export default function PreflightModal({
 
   useEffect(() => {
     if (!open) return;
-    setSelected([(defaultEnvironmentName || '').trim() || '默认']);
-  }, [open, taskId, defaultEnvironmentName]);
+    setSelected([(defaultEnvironmentCode || '').trim() || 'default']);
+  }, [open, taskId, defaultEnvironmentCode]);
 
   // 可选环境 = 任务所有系统下同名的环境（跨系统任务要求每个系统都有）
   const { data: features = [] } = useQuery({
@@ -71,26 +71,36 @@ export default function PreflightModal({
     () => [...new Set(features.map((feature) => feature.project_id))].sort(),
     [features],
   );
+  // 可选环境按「编码」取交集：改名不影响选择，跨系统也稳
   const { data: environmentOptions } = useQuery({
     queryKey: ['task-env-options', taskId, projectIds],
     queryFn: async () => {
       const lists = await Promise.all(projectIds.map((id) => getProjectEnvironments(id)));
-      const names = (lists[0] ?? [])
-        .map((env) => env.name)
-        .filter((name) => lists.every((list) => list.some((env) => env.name === name)));
-      return [...new Set(['默认', ...names])];
+      const codes = (lists[0] ?? [])
+        .map((env) => env.code)
+        .filter((code) => lists.every((list) => list.some((env) => env.code === code)));
+      const labels = new Map<string, string>();
+      for (const list of lists) {
+        for (const env of list) {
+          if (!labels.has(env.code)) labels.set(env.code, env.name);
+        }
+      }
+      return codes.map((code) => ({ value: code, label: labels.get(code) ?? code }));
     },
     enabled: open && Boolean(taskId) && projectIds.length > 0,
   });
-  const options = (environmentOptions ?? ['默认']).map((name) => ({
-    value: name,
-    label: name === '默认' ? t('默认') : name,
-  }));
+  const envOptions = environmentOptions ?? [];
+  const defaultLabel =
+    envOptions.find((option) => option.value === 'default')?.label ?? t('默认');
+  const options = [
+    { value: 'default', label: defaultLabel },
+    ...envOptions.filter((option) => option.value !== 'default'),
+  ];
 
   const queries = useQueries({
-    queries: selected.map((name) => ({
-      queryKey: ['preflight', taskId, name],
-      queryFn: () => preflightTask(taskId, name),
+    queries: selected.map((code) => ({
+      queryKey: ['preflight', taskId, code],
+      queryFn: () => preflightTask(taskId, code),
       enabled: open && Boolean(taskId),
       staleTime: 0,
     })),

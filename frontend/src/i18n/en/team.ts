@@ -412,8 +412,8 @@ export const team: Record<string, string> = {
   环境已创建: 'Environment created',
   环境已删除: 'Environment deleted',
   新建环境: 'New environment',
-  '任务按环境名执行；跨系统任务要求每个系统都有同名环境。':
-    'Tasks run by environment name; cross-system tasks require every system to have an environment with the same name.',
+  '任务按环境绑定；跨系统任务要求每个系统都有对应的环境。':
+    'Tasks bind to an environment; cross-system tasks need a matching environment in every system.',
   默认: 'Default',
   变量: 'Variables',
   '删除这个环境？': 'Delete this environment?',
@@ -421,7 +421,6 @@ export const team: Record<string, string> = {
     'Requests using this environment name will be rejected.',
   编辑环境: 'Edit environment',
   环境名: 'Environment name',
-  默认环境不能改名: 'The default environment cannot be renamed',
   '如 staging': 'e.g. staging',
   '默认环境地址跟随系统 Base URL': 'The default environment follows the system Base URL',
 

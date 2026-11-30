@@ -47,7 +47,7 @@ interface TaskFormValues {
   project_id?: string | null;
   iteration_id?: string | null;
   retry_count?: number;
-  environment_name?: string | null;
+  environment_code?: string | null;
   gate_enabled?: boolean;
   gate_min_pass_rate?: number | null;
   gate_fail_on_p0?: boolean;
@@ -183,7 +183,12 @@ export default function Tasks() {
     queryFn: () => getTeamEnvironments(teamId as string),
     enabled: Boolean(teamId),
   });
-  const environmentNames = Array.from(new Set(teamEnvironments.map((env) => env.name)));
+  // 环境用编码做选项值：改名不影响已选中的环境
+  const environmentOptions = Array.from(
+    new Map(
+      teamEnvironments.map((env) => [env.code, { value: env.code, label: env.name }]),
+    ).values(),
+  );
   const { data: tasks = [], isLoading } = useQuery({
     queryKey: ['tasks', teamId, params],
     queryFn: () => getTasks(teamId as string, params),
@@ -210,7 +215,7 @@ export default function Tasks() {
           description: payload.description,
           iteration_id: payload.iteration_id ?? null,
           retry_count: payload.retry_count,
-          environment_name: payload.environment_name ?? null,
+          environment_code: payload.environment_code ?? null,
           gate_enabled: payload.gate_enabled,
           gate_min_pass_rate: payload.gate_min_pass_rate,
           gate_fail_on_p0: payload.gate_fail_on_p0,
@@ -249,8 +254,8 @@ export default function Tasks() {
   });
 
   const runMutation = useMutation({
-    mutationFn: ({ id, environmentNames }: { id: string; environmentNames: string[] }) =>
-      runTask(id, environmentNames),
+    mutationFn: ({ id, environmentCodes }: { id: string; environmentCodes: string[] }) =>
+      runTask(id, environmentCodes),
     onSuccess: (res) => {
       message.success(
         res.batches.length > 1
@@ -707,7 +712,7 @@ export default function Tasks() {
                           project_id: r.project_id,
                           iteration_id: r.iteration_id,
                           retry_count: r.retry_count,
-                          environment_name: r.environment_name,
+                          environment_code: r.environment_code,
                           gate_enabled: r.gate_enabled,
                           gate_min_pass_rate:
                             r.gate_min_pass_rate == null
@@ -820,16 +825,12 @@ export default function Tasks() {
               <InputNumber min={0} max={5} style={{ width: '100%' }} />
             </Form.Item>
             <Form.Item
-              name="environment_name"
+              name="environment_code"
               label={t('环境')}
               style={{ width: 180 }}
-              tooltip={t('跨系统任务要求每个系统都有同名环境；留空使用「默认」')}
+              tooltip={t('跨系统任务要求每个系统都有对应的环境；留空使用「默认」')}
             >
-              <Select
-                allowClear
-                placeholder={t('默认')}
-                options={environmentNames.map((name) => ({ value: name, label: name }))}
-              />
+              <Select allowClear placeholder={t('默认')} options={environmentOptions} />
             </Form.Item>
             <Form.Item name="gate_enabled" label={t('质量门禁')} valuePropName="checked">
               <Switch />
@@ -860,14 +861,14 @@ export default function Tasks() {
         open={Boolean(preflightTaskId)}
         taskId={preflightTaskId ?? ''}
         taskName={tasks.find((task) => task.id === preflightTaskId)?.name}
-        defaultEnvironmentName={
-          tasks.find((task) => task.id === preflightTaskId)?.environment_name ?? undefined
+        defaultEnvironmentCode={
+          tasks.find((task) => task.id === preflightTaskId)?.environment_code ?? undefined
         }
         onCancel={() => setPreflightTaskId(null)}
-        onRun={(environmentNames) => {
+        onRun={(environmentCodes) => {
           const id = preflightTaskId;
           setPreflightTaskId(null);
-          if (id) runMutation.mutate({ id, environmentNames });
+          if (id) runMutation.mutate({ id, environmentCodes });
         }}
       />
     </PageContainer>

@@ -10,7 +10,16 @@ from sqlalchemy import func, select
 
 from ..config import get_settings
 from ..deps import CurrentUser, DbSession, require_team_role, visible_team_ids
-from ..models import AiCall, CaseResult, Run, RunBatch, RunDependency, TestTask
+from ..models import (
+    AiCall,
+    CaseResult,
+    Run,
+    RunBatch,
+    RunDependency,
+    TestTask,
+    WorkerHeartbeat,
+)
+from ..recovery import finish_run, owner_is_stale, stale_cutoff
 from ..run_dependencies import resolve_run_dependents
 from ..runner import parsers, persist
 from ..schemas import CaseResultOut, RunDetailOut, RunListOut, RunProgressOut
@@ -406,6 +415,44 @@ async def cancel_run(run_id: uuid.UUID, user: CurrentUser, db: DbSession) -> dic
     run.cancel_requested = True
     await db.commit()
     return {"status": "cancelling"}
+
+
+@router.post("/api/runs/{run_id}/force-finish")
+async def force_finish_run(
+    run_id: uuid.UUID, user: CurrentUser, db: DbSession
+) -> dict[str, str]:
+    """强制结束一条执行（团队管理员）。
+
+    执行器还在线时只打取消标记 —— 进程句柄只有 worker 有，它会在 2 秒内 killpg；
+    执行器已失联时没有进程能收尾，直接把记录置为失败，否则会永远停在「执行中」。
+    """
+    run = await _require_run(db, run_id, user, minimum="admin")
+    if run.status not in ACTIVE_RUN_STATUSES:
+        raise HTTPException(status.HTTP_409_CONFLICT, "该执行已经结束")
+
+    run.cancel_requested = True
+    cutoff = stale_cutoff()
+    owner_alive = False
+    if run.owner_worker_id is not None:
+        owner_alive = (
+            await db.execute(
+                select(WorkerHeartbeat.id).where(
+                    WorkerHeartbeat.id == run.owner_worker_id,
+                    WorkerHeartbeat.heartbeat_at >= cutoff,
+                )
+            )
+        ).scalar() is not None
+
+    stale = owner_is_stale(
+        owner_worker_id=str(run.owner_worker_id) if run.owner_worker_id else None,
+        owner_alive=owner_alive,
+        started_at=run.started_at,
+        cutoff=cutoff,
+    )
+    if stale:
+        await finish_run(db, run, message="手动强制结束")
+    await db.commit()
+    return {"status": "failed" if stale else "cancelling"}
 
 
 @router.post("/api/runs/{run_id}/reparse")

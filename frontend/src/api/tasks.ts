@@ -18,6 +18,7 @@ export interface TaskInput {
   iteration_id?: string | null;
   retry_count?: number;
   environment_name?: string | null;
+  environment_code?: string | null;
   gate_enabled?: boolean;
   gate_min_pass_rate?: number | null;
   gate_fail_on_p0?: boolean;
@@ -131,10 +132,10 @@ export interface RunTaskResult {
 /** 不传环境则用任务自身配置的环境；传多个就是每个环境各建一条执行记录。 */
 export async function runTask(
   id: string,
-  environmentNames?: string[],
+  environmentCodes?: string[],
 ): Promise<RunTaskResult> {
   const { data } = await http.post<RunTaskResult>(`/api/tasks/${id}/run`, {
-    environment_names: environmentNames ?? [],
+    environment_codes: environmentCodes ?? [],
   });
   return data;
 }

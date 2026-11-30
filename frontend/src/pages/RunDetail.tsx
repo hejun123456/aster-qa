@@ -7,6 +7,7 @@ import { ReloadOutlined, StopOutlined } from '@ant-design/icons';
 import {
   cancelRun,
   downloadRunFile,
+  forceFinishRun,
   getRun,
   getRunCases,
   getRunDownloads,
@@ -16,6 +17,7 @@ import {
 } from '../api/runs';
 import { getCaseVersion } from '../api/caseVersions';
 import { apiError } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 import { t } from '../i18n';
 import { fmtDateTime, fmtDuration, fmtPercent, fmtTokens, runStatusView } from '../lib/format';
 import { PAGE, byNumber, byRank, byText } from '../lib/table';
@@ -40,6 +42,7 @@ export default function RunDetail() {
   const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { user: me } = useAuth();
 
   const { data: run, isLoading } = useQuery({
     queryKey: ['run', rid],
@@ -47,11 +50,27 @@ export default function RunDetail() {
     refetchInterval: (query) => (query.state.data && isRunActive(query.state.data.status) ? 3000 : false),
   });
 
+  const teamRole = me?.teams.find((team) => team.team_id === run?.team_id)?.role;
+  const canForceFinish = teamRole === 'owner' || teamRole === 'admin';
+
   const cancelMutation = useMutation({
     mutationFn: () => cancelRun(rid),
     onSuccess: (res) => {
       message.success(
         res.status === 'cancelling' ? t('正在取消，worker 会尽快终止进程') : t('已取消'),
+      );
+      queryClient.invalidateQueries({ queryKey: ['run', rid] });
+    },
+    onError: (e) => message.error(apiError(e)),
+  });
+
+  const forceFinishMutation = useMutation({
+    mutationFn: () => forceFinishRun(rid),
+    onSuccess: (res) => {
+      message.success(
+        res.status === 'failed'
+          ? t('执行已强制结束')
+          : t('已请求取消，执行器在线，会在几秒内终止进程'),
       );
       queryClient.invalidateQueries({ queryKey: ['run', rid] });
     },
@@ -142,6 +161,28 @@ export default function RunDetail() {
           >
             {t('取消执行')}
           </Button>
+          {canForceFinish && (
+            <Button
+              danger
+              type="primary"
+              disabled={!active}
+              loading={forceFinishMutation.isPending}
+              onClick={() =>
+                modal.confirm({
+                  title: t('强制结束这次执行？'),
+                  content: t(
+                    '执行器在线时会先终止进程；执行器已失联时直接把记录置为失败。已经产生的用例结果会保留。',
+                  ),
+                  okText: t('强制结束'),
+                  okButtonProps: { danger: true },
+                  cancelText: t('返回'),
+                  onOk: () => forceFinishMutation.mutateAsync(),
+                })
+              }
+            >
+              {t('强制结束')}
+            </Button>
+          )}
           <Link to="/runs">{t('返回列表')}</Link>
         </Space>
       }

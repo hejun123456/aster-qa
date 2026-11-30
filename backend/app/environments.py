@@ -1,7 +1,8 @@
 """项目环境与变量解析。
 
 约定：
-- 任务只存环境名；执行时在每个项目下找同名环境。
+- 任务按环境编码（code）绑定，名字只用于展示：环境改名不影响已有任务。
+- 默认环境的编码固定为 default，和各项目里的显示名无关。
 - 非密钥变量进 midscene config.variables，YAML 用 `${KEY}`。
 - 密钥进子进程环境，YAML 用 `${{KEY}}`；绝不写进磁盘配置。
 """
@@ -21,6 +22,8 @@ from .crypto import decrypt_secret
 from .models import Project, ProjectEnvironment, ProjectEnvironmentVariable, TestTask
 
 DEFAULT_ENVIRONMENT = "默认"
+# 默认环境的编码固定；任务没指定环境时都落到它上面
+DEFAULT_ENV_CODE = "default"
 _KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 RESERVED_KEYS = {"BASE_URL"}
 # 这些 key 一旦进子进程环境，等于把代码执行/加载路径交给配置者
@@ -86,6 +89,7 @@ async def ensure_default_environment(
     row = ProjectEnvironment(
         project_id=project_id,
         name=DEFAULT_ENVIRONMENT,
+        code=DEFAULT_ENV_CODE,
         base_url=project.base_url,
         is_default=True,
         created_by=created_by,
@@ -120,17 +124,80 @@ async def sync_default_environment(db: AsyncSession, project: Project) -> None:
         row.base_url = project.base_url
 
 
+async def next_environment_code(
+    db: AsyncSession, project_id: uuid.UUID, name: str
+) -> str:
+    """新环境的编码：用创建时的名字初始化，之后不再改变。
+
+    同一项目内唯一；名字叫 default 时避开默认环境的固定编码。
+    """
+    base = (name.strip() or "env")[:80]
+    if base == DEFAULT_ENV_CODE:
+        base = "env"
+    taken = set(
+        (
+            await db.execute(
+                select(ProjectEnvironment.code).where(
+                    ProjectEnvironment.project_id == project_id
+                )
+            )
+        ).scalars()
+    )
+    code = base
+    while code in taken:
+        code = f"{base}#{secrets.token_hex(3)}"
+    return code[:96]
+
+
 async def resolve_run_environments(
     db: AsyncSession,
     task: TestTask,
     project_ids: set[uuid.UUID],
     *,
     environment_name: str | None = None,
+    environment_code: str | None = None,
 ) -> dict[uuid.UUID, ProjectEnvironment]:
-    """按任务的环境名解析每个系统的环境；缺一个就整体拒绝。"""
+    """解析每个系统的环境；缺一个就整体拒绝。
+
+    显式给了编码或名字就按它找；都没给就按任务绑定的编码，默认 default。
+    """
     if not project_ids:
         return {}
-    env_name = (environment_name or task.environment_name or "").strip() or DEFAULT_ENVIRONMENT
+    code = (environment_code or "").strip() or None
+    name = (environment_name or "").strip() or None
+    if code is None and name is None:
+        code = task.environment_code or DEFAULT_ENV_CODE
+
+    if code is not None:
+        rows = list(
+            (
+                await db.execute(
+                    select(ProjectEnvironment).where(
+                        ProjectEnvironment.project_id.in_(project_ids),
+                        ProjectEnvironment.code == code,
+                    )
+                )
+            ).scalars()
+        )
+        found = {row.project_id: row for row in rows}
+        if code == DEFAULT_ENV_CODE:
+            for project_id in project_ids - set(found):
+                found[project_id] = await ensure_default_environment(db, project_id)
+        missing = sorted(project_ids - set(found), key=str)
+        if missing:
+            label = DEFAULT_ENVIRONMENT if code == DEFAULT_ENV_CODE else code
+            names = list(
+                (
+                    await db.execute(select(Project.name).where(Project.id.in_(missing)))
+                ).scalars()
+            )
+            raise EnvironmentResolutionError(
+                f"环境「{label}」在以下系统下不存在：{'、'.join(names) or '未知系统'}"
+            )
+        return found
+
+    # 兼容旧调用：按名字解析（单用例试跑、显式指定环境名等）
+    env_name = name or DEFAULT_ENVIRONMENT
     rows = list(
         (
             await db.execute(

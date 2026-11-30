@@ -15,6 +15,9 @@ x-backend-env: &backend-env
   MODEL_HEALTH_TIMEOUT_SECONDS: ${MODEL_HEALTH_TIMEOUT_SECONDS:-20}
   SCHEDULER_POLL_SECONDS: ${SCHEDULER_POLL_SECONDS:-20}
   WORKER_STALE_SECONDS: ${WORKER_STALE_SECONDS:-90}
+  # 执行器浏览器的出口代理：目标主机或通配符=代理地址，逗号分隔。
+  # 例：10.128.18.201=http://127.0.0.1:8889,*.corp.example=http://127.0.0.1:8890
+  BROWSER_PROXY_ROUTES: ${BROWSER_PROXY_ROUTES:-}
 
 services:
   postgres:

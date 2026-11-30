@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 
@@ -48,6 +49,24 @@ def test_partial_login_state_needs_permission_and_a_readable_file():
     assert not session.keep_partial_login_state(
         allow_partial=True, state_readable=False
     )
+
+
+def test_session_lock_waits_without_blocking_the_event_loop(tmp_path):
+    """登录用例持锁期间要跑几十秒；等锁必须让出事件循环，否则 worker 会整个冻住。"""
+    pid, eid = uuid.uuid4(), uuid.uuid4()
+
+    async def scenario() -> None:
+        async def holder() -> None:
+            async with session.session_lock(tmp_path, pid, eid):
+                await asyncio.sleep(0.3)
+
+        task = asyncio.create_task(holder())
+        await asyncio.sleep(0.05)  # 让 holder 先拿到锁
+        async with session.session_lock(tmp_path, pid, eid):
+            pass
+        await task
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=3))
 
 
 def test_base_url_hash_is_stable_and_distinguishes_urls():

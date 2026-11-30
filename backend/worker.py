@@ -65,7 +65,7 @@ from app.models import (
 )
 from app.project_files import referenced_file_keys, resolve_storage_path
 from app.quality_gate import evaluate_gate
-from app.recovery import recover_stale_runs
+from app.recovery import STALE_MESSAGE, recover_stale_runs
 from app.run_dependencies import (
     ensure_flow_result,
     resolve_run_dependents,
@@ -1180,6 +1180,9 @@ async def process(run_id: uuid.UUID) -> None:
         if report:
             run.report_html_path = str(report)
 
+        # 被失联回收误标过的 run（worker 其实还在跑）：以这次真实结果为准
+        if run.error_message == STALE_MESSAGE:
+            run.error_message = None
         run.status, error_message = parsers.run_outcome(
             summary, cancelled=outcome.cancelled, timed_out=outcome.timed_out
         )
@@ -1463,17 +1466,20 @@ async def _heartbeat_once() -> None:
 
 
 async def heartbeat_loop() -> None:
-    while not _stopping.is_set():
+    """只要进程还活着就保持心跳。
+
+    收到 SIGTERM 后 worker 还要把手上的 run 跑完才退出；这期间必须继续心跳，
+    否则超过 worker_stale_seconds 就会被失联回收逻辑判死，正在跑的用例被误标失败。
+    进程退出时任务会被 cancel，心跳行由 _deregister_worker 删除。
+    """
+    while True:
         try:
             await _heartbeat_once()
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("worker 心跳写入失败")
-        try:
-            await asyncio.wait_for(_stopping.wait(), timeout=HEARTBEAT_SECONDS)
-        except TimeoutError:
-            pass
+        await asyncio.sleep(HEARTBEAT_SECONDS)
 
 
 async def _deregister_worker() -> None:

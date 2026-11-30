@@ -223,12 +223,16 @@ async def update_environment(
         )
 
     if body.base_url is not None:
+        wanted = body.base_url.strip() or None
         if env.is_default:
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                "默认环境的地址跟随系统 Base URL，请到系统设置修改",
-            )
-        env.base_url = body.base_url.strip() or None
+            # 表单里地址是禁用的，提交时会带上原值；只有真的改了才拒绝
+            if wanted != env.base_url:
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST,
+                    "默认环境的地址跟随系统 Base URL，请到系统设置修改",
+                )
+        else:
+            env.base_url = wanted
     if body.proxy_url is not None:
         env.proxy_url = body.proxy_url.strip() or None
     await db.commit()

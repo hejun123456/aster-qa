@@ -10,11 +10,15 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.roll.yml)
-STOP_TIMEOUT="${STOP_TIMEOUT:-600}"
+DRAIN_TIMEOUT="${DRAIN_TIMEOUT:-3600}"
 REPLICAS="${WORKER_REPLICAS:-4}"
 
 running() {
   docker ps --format '{{.Names}}' | grep -cE "^aster-qa-$1-[0-9]+$" || true
+}
+
+ids() {
+  docker ps -q --filter "name=^aster-qa-$1-[0-9]+$"
 }
 
 heartbeats() {
@@ -61,9 +65,24 @@ if [ "$now" -lt $((before + REPLICAS)) ]; then
 fi
 
 if [ -n "$old" ]; then
-  echo "旧组 $old 停止领新任务并退出（最多等 ${STOP_TIMEOUT}s 收尾当前任务）"
-  "${COMPOSE[@]}" stop -t "$STOP_TIMEOUT" "$old" || true
-  "${COMPOSE[@]}" rm -f "$old" || true
+  # 只发 SIGTERM，不用 docker stop 的计时器：worker 收到后会停止领新任务、
+  # 把手上的 run 跑完再退出，不会被超时 SIGKILL（心跳会一直有，也不会被误回收）
+  old_ids=$(ids "$old")
+  if [ -n "$old_ids" ]; then
+    # shellcheck disable=SC2086
+    docker kill --signal=TERM $old_ids >/dev/null
+  fi
+  echo "旧组 $old 已停止接新任务，等待它把手上的 run 跑完（最长 ${DRAIN_TIMEOUT}s）…"
+  for _ in $(seq 1 $((DRAIN_TIMEOUT / 5))); do
+    if [ "$(running "$old")" -eq 0 ]; then break; fi
+    sleep 5
+  done
+  if [ "$(running "$old")" -gt 0 ]; then
+    echo "旧组还有 $(running "$old") 个容器在执行长任务，平台由新组正常提供服务。" >&2
+    echo "需要强制停时再手动执行：docker kill -s KILL \$(docker ps -q --filter name=^aster-qa-$old-)" >&2
+    exit 2
+  fi
+  "${COMPOSE[@]}" rm -f "$old" >/dev/null || true
 fi
 
 echo "完成：当前执行器组是 $new"

@@ -23,6 +23,24 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.6.2',
+    date: '2026-11-30',
+    items: [
+      {
+        category: 'fix',
+        title: '默认环境改名时不再误报地址错误',
+        description:
+          '默认环境的地址跟随系统 Base URL、表单里是禁用的；之前提交改名会连带提交原地址并被误判为「修改地址」。现在原样提交视为未修改。',
+      },
+      {
+        category: 'fix',
+        title: '滚动升级时不再误杀正在执行的用例',
+        description:
+          '执行器收到退出通知后会先把手上的用例跑完，这期间继续保持心跳；不会再被执行器的失联回收误判，把正在跑的用例标成失败。',
+      },
+    ],
+  },
+  {
     version: '0.6.1',
     date: '2026-11-30',
     items: [

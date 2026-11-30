@@ -223,7 +223,7 @@ bash scripts/docker-release.sh   # 按 pyproject 版本构建并推送版本标�
 # 1. api / web 分开重启，各有一两秒空窗
 docker compose up -d --no-deps api
 docker compose up -d --no-deps web
-# 2. 执行器先起新组、心跳齐了再停旧组（见 docker-compose.roll.yml）
+# 2. 执行器先起新组、心跳齐了再让旧组排空退出（不杀进行中的用例，见 docker-compose.roll.yml）
 bash scripts/roll-workers.sh
 ```
 

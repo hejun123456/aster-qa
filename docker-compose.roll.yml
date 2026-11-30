@@ -1,0 +1,12 @@
+# 滚动升级用：worker 的蓝绿两组。
+# 用法见 scripts/roll-workers.sh：同一时间只让一组在跑，切换时先起新组、再停旧组。
+# 卷和网络沿用主 compose（同一个项目名），所以两组看到的是同一份产物目录。
+services:
+  worker-a:
+    extends:
+      file: docker-compose.yml
+      service: worker
+  worker-b:
+    extends:
+      file: docker-compose.yml
+      service: worker

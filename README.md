@@ -217,6 +217,20 @@ docker login -u whalezhao
 bash scripts/docker-release.sh   # 按 pyproject 版本构建并推送版本标签 + latest
 ```
 
+滚动升级（执行器不停机切换）：
+
+```bash
+# 1. api / web 分开重启，各有一两秒空窗
+docker compose up -d --no-deps api
+docker compose up -d --no-deps web
+# 2. 执行器先起新组、心跳齐了再停旧组（见 docker-compose.roll.yml）
+bash scripts/roll-workers.sh
+```
+
+不要用 `docker compose up -d --force-recreate worker web` 一起发：worker 的
+`stop_grace_period` 是 900 秒，有任务在跑时会把同一条命令里 web 的启动一起拖住，
+平台会在这段时间里没有前端。
+
 打 `v*` tag 时 GitHub Actions（`.github/workflows/docker-release.yml`）也会自动构建多架构镜像；
 仓库需要配置 `DOCKERHUB_USERNAME` 和 `DOCKERHUB_TOKEN` 两个 secrets。
 

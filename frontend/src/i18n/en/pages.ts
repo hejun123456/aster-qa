@@ -621,4 +621,5 @@ export const pages: Record<string, string> = {
   '只应用于该环境的浏览器出站流量，例如 http://host.docker.internal:8889；不影响模型和数据库连接。':
     'Applies only to browser egress for this environment, e.g. http://host.docker.internal:8889; model and database connections are not affected.',
   '执行器还没有探测过该环境': 'The executor has not probed this environment yet',
+  '试跑环境': 'Trial environment',
 };

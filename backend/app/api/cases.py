@@ -22,7 +22,11 @@ from ..deps import (
     require_feature_access,
     require_project_access,
 )
-from ..environments import DEFAULT_ENVIRONMENT, ensure_default_environment
+from ..environments import (
+    DEFAULT_ENV_CODE,
+    DEFAULT_ENVIRONMENT,
+    ensure_default_environment,
+)
 from ..modelconfig import missing_fields
 from ..models import (
     CaseAiDraft,
@@ -235,20 +239,34 @@ async def trial_run(
     project = await db.get(Project, feature.project_id)
     if project is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "功能所属项目不存在")
-    env_name = (body.environment_name or "").strip() or DEFAULT_ENVIRONMENT
-    env = (
-        await db.execute(
-            select(ProjectEnvironment).where(
-                ProjectEnvironment.project_id == feature.project_id,
-                ProjectEnvironment.name == env_name,
+    # 试跑没有环境选择器：不指定时用项目默认环境（按编码，和环境改名无关）
+    env_name = (body.environment_name or "").strip() or None
+    if env_name is None:
+        env = (
+            await db.execute(
+                select(ProjectEnvironment).where(
+                    ProjectEnvironment.project_id == feature.project_id,
+                    ProjectEnvironment.code == DEFAULT_ENV_CODE,
+                )
             )
-        )
-    ).scalar_one_or_none()
-    if env is None and env_name == DEFAULT_ENVIRONMENT:
-        env = await ensure_default_environment(db, feature.project_id)
+        ).scalar_one_or_none()
+        if env is None:
+            env = await ensure_default_environment(db, feature.project_id)
+    else:
+        env = (
+            await db.execute(
+                select(ProjectEnvironment).where(
+                    ProjectEnvironment.project_id == feature.project_id,
+                    ProjectEnvironment.name == env_name,
+                )
+            )
+        ).scalar_one_or_none()
+        if env is None and env_name == DEFAULT_ENVIRONMENT:
+            env = await ensure_default_environment(db, feature.project_id)
     if env is None:
         raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, f"环境「{env_name}」在该项目下不存在"
+            status.HTTP_400_BAD_REQUEST,
+            f"环境「{env_name or DEFAULT_ENVIRONMENT}」在该项目下不存在",
         )
 
     run = Run(

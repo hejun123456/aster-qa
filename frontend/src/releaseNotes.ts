@@ -23,6 +23,24 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.6.3',
+    date: '2026-11-30',
+    items: [
+      {
+        category: 'feature',
+        title: '单用例试跑可以切换环境',
+        description:
+          '试跑面板新增环境选择，默认使用项目默认环境，也可以切换到项目里的其它环境再试跑；试跑不会计入统计。',
+      },
+      {
+        category: 'fix',
+        title: '试跑固定使用项目默认环境',
+        description:
+          '单用例试跑没有环境选择器，现在明确按「项目默认环境」解析：默认环境改过名字、或项目里恰好有同名环境，都不会跑错环境。',
+      },
+    ],
+  },
+  {
     version: '0.6.2',
     date: '2026-11-30',
     items: [

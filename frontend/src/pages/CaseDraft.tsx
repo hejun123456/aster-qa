@@ -9,6 +9,7 @@ import {
   Form,
   Input,
   Segmented,
+  Select,
   Space,
   Tooltip,
   Typography,
@@ -18,6 +19,7 @@ import { ProCard } from '@ant-design/pro-components';
 import { DownloadOutlined, SaveOutlined } from '@ant-design/icons';
 import { Bubble, Prompts, Sender } from '@ant-design/x';
 import XMarkdown from '@ant-design/x-markdown';
+import { getProjectEnvironments } from '../api/environments';
 import {
   createCase,
   draftCaseWithAiStream,
@@ -109,6 +111,7 @@ export default function CaseDraft() {
   const [viewMode, setViewMode] = useState<'yaml' | 'table'>('yaml');
   const [diff, setDiff] = useState<string | null>(null);
   const [trial, setTrial] = useState<RunDetail | null>(null);
+  const [trialEnvName, setTrialEnvName] = useState<string | null>(null);
   const [trialBusy, setTrialBusy] = useState(false);
   const [trialError, setTrialError] = useState<string | null>(null);
   const [highlightKey, setHighlightKey] = useState<string | null>(null);
@@ -175,6 +178,17 @@ export default function CaseDraft() {
     queryFn: () => getProjectDataSources(feature!.project_id as string),
     enabled: Boolean(feature?.project_id),
   });
+  // 试跑环境：默认项目默认环境，可切换
+  const { data: trialEnvs = [] } = useQuery({
+    queryKey: ['project-environments', feature?.project_id],
+    queryFn: () => getProjectEnvironments(feature!.project_id as string),
+    enabled: Boolean(feature?.project_id),
+  });
+  useEffect(() => {
+    if (trialEnvName !== null || trialEnvs.length === 0) return;
+    const preferred = trialEnvs.find((env) => env.is_default) ?? trialEnvs[0];
+    setTrialEnvName(preferred.name);
+  }, [trialEnvs, trialEnvName]);
 
   // 右侧 YAML 的实时校验，和手动编辑页用的是同一个接口
   const { data: validation } = useQuery({
@@ -413,6 +427,7 @@ export default function CaseDraft() {
         stepLimit,
         caseIndex,
         stepOptions,
+        trialEnvName ?? undefined,
       );
       const poll = async (): Promise<boolean> => {
         try {
@@ -657,7 +672,7 @@ export default function CaseDraft() {
                   background: token.colorFillQuaternary,
                 }}
               >
-                <Space size={8}>
+                <Space size={8} wrap>
                   <span>{t('步骤 / YAML 预览')}</span>
                   <Segmented
                     size="small"
@@ -669,6 +684,20 @@ export default function CaseDraft() {
                       { label: t('测试用例表'), value: 'table' },
                     ]}
                   />
+                  <Space size={4}>
+                    <span>{t('试跑环境')}</span>
+                    <Select
+                      size="small"
+                      style={{ width: 140 }}
+                      value={trialEnvName ?? undefined}
+                      onChange={setTrialEnvName}
+                      placeholder={t('默认环境')}
+                      options={trialEnvs.map((env) => ({
+                        value: env.name,
+                        label: env.name,
+                      }))}
+                    />
+                  </Space>
                 </Space>
                 <Space size={8}>
                   <span>

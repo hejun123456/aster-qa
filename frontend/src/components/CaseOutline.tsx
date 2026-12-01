@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Grid, Input, Space, Tag, Tree, Typography, theme } from 'antd';
+import { Button, Grid, Input, Space, Tag, Tooltip, Tree, Typography, theme } from 'antd';
 import type { TreeDataNode } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import { t } from '../i18n';
@@ -72,19 +72,20 @@ export default function CaseOutline({ steps, onJump }: Props) {
           <Tag color="processing" style={{ marginInlineEnd: 0, flexShrink: 0 }}>
             {stepKindLabel(step.kind)}
           </Tag>
-          <Typography.Text
-            title={step.text}
-            style={{
-              fontSize: 12,
-              flex: 1,
-              minWidth: 0,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {step.text}
-          </Typography.Text>
+          <Tooltip title={step.text} placement="topLeft" mouseEnterDelay={0.3}>
+            <Typography.Text
+              style={{
+                fontSize: 12,
+                flex: 1,
+                minWidth: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {step.text}
+            </Typography.Text>
+          </Tooltip>
         </span>
       ),
     }));
@@ -92,20 +93,21 @@ export default function CaseOutline({ steps, onJump }: Props) {
       key: `case-${group.case_index}`,
       title: (
         <span style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%', minWidth: 0 }}>
-          <Typography.Text
-            strong
-            title={group.name}
-            style={{
-              fontSize: 12,
-              flex: 1,
-              minWidth: 0,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {group.name || t('用例 {n}', { n: group.case_index + 1 })}
-          </Typography.Text>
+          <Tooltip title={group.name} placement="topLeft" mouseEnterDelay={0.3}>
+            <Typography.Text
+              strong
+              style={{
+                fontSize: 12,
+                flex: 1,
+                minWidth: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {group.name || t('用例 {n}', { n: group.case_index + 1 })}
+            </Typography.Text>
+          </Tooltip>
           <Tag style={{ marginInlineEnd: 0, flexShrink: 0 }}>
             {t('{n} 步', { n: group.steps.length })}
           </Tag>

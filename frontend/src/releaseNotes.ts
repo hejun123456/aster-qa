@@ -23,6 +23,42 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.6.4',
+    date: '2026-12-01',
+    items: [
+      {
+        category: 'feature',
+        title: '环境可以选择网络出口（VPN）',
+        description:
+          '编辑环境时新增「网络出口」下拉，需要访问内网的项目直接选对应的 VPN，不用再改部署配置；环境列表会显示当前出口。出口清单由管理员在部署时维护，界面上只显示名称。',
+      },
+      {
+        category: 'fix',
+        title: '执行与探活使用环境选择的出口',
+        description:
+          '环境选了出口后，执行器探活和用例执行都会走这条线路；需要账号密码的 SOCKS 出口也能直接使用。',
+      },
+      {
+        category: 'fix',
+        title: '关闭思考按模型族生效',
+        description:
+          '「关闭思考」现在会同时带 reasoning_effort 和 chat_template_kwargs，Qwen 等模型能真正关闭；GLM 系列因网关限制会保持思考分离，避免推理写进正文后不再生成 YAML。',
+      },
+      {
+        category: 'fix',
+        title: '环境探活更宽容',
+        description:
+          '门户首屏只出标题、正文还没渲染时不再判红；经 VPN 偶发超时也会自动重试一次，减少状态灯误报。',
+      },
+      {
+        category: 'improvement',
+        title: '用例目录宽度自适应',
+        description:
+          '新建/修改用例页左侧的「目录」跟随拖拽条实时重排，拖宽后步骤文字会显示更多，不再固定在旧宽度截断。',
+      },
+    ],
+  },
+  {
     version: '0.6.3',
     date: '2026-11-30',
     items: [

@@ -1904,6 +1904,20 @@ html[data-theme='dark'] .qa-case-frame .ant-image-img {
   min-width: 0;
 }
 
+/* 目录文字随分栏宽度自适应：虚拟列表的节点默认按内容撑宽，需要显式收到容器宽度 */
+.qa-case-outline .ant-tree-treenode {
+  width: 100%;
+}
+.qa-case-outline .ant-tree-node-content-wrapper {
+  flex: 1;
+  min-width: 0;
+}
+.qa-case-outline .ant-tree-title {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
 .qa-split-handle {
   flex: 0 0 10px;
   align-self: stretch;

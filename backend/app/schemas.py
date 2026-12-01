@@ -1206,6 +1206,8 @@ class EnvironmentOut(BaseModel):
     code: str
     base_url: str | None
     proxy_url: str | None = None
+    # 环境选的网络出口 code（vpn:<code>）；界面只显示名称
+    proxy_option: str | None = None
     is_default: bool
     variables: list[EnvironmentVariableOut] = []
     # 最近一次执行器侧探测结果；还没探过时为 None
@@ -1218,12 +1220,15 @@ class EnvironmentIn(In):
     name: str = Field(min_length=1, max_length=64)
     base_url: str | None = Field(default=None, max_length=512)
     proxy_url: str | None = Field(default=None, max_length=512)
+    # 网络出口 code；空 = 直连
+    proxy_option: str | None = Field(default=None, max_length=64)
 
 
 class EnvironmentUpdate(In):
     name: str | None = Field(default=None, min_length=1, max_length=64)
     base_url: str | None = Field(default=None, max_length=512)
     proxy_url: str | None = Field(default=None, max_length=512)
+    proxy_option: str | None = Field(default=None, max_length=64)
 
 
 class EnvironmentVariableIn(In):

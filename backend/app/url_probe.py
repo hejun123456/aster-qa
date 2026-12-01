@@ -8,29 +8,21 @@ import asyncio
 import json
 from pathlib import Path
 
-# 内网门户首屏可能要十几秒（见过 35MB 的前端包），脚本内部 goto 给 25 秒，
-# 这里再留出启动浏览器的余量
-PROBE_TIMEOUT_SECONDS = 40.0
+# 内网门户首屏可能要十几秒（见过 35MB 的前端包），脚本内部 goto 给 30 秒、
+# 正文最多等 10 秒，这里再留出启动浏览器的余量
+PROBE_TIMEOUT_SECONDS = 55.0
 
-# VPN/代理偶发断一下会给出这些快速失败；重试一次比让状态灯红五分钟准确
-RETRYABLE_ERRORS = (
-    "ERR_EMPTY_RESPONSE",
-    "ERR_CONNECTION_CLOSED",
-    "ERR_CONNECTION_RESET",
-    "ERR_NETWORK_CHANGED",
-    "ERR_NAME_NOT_RESOLVED",
-)
+# 经 VPN 代理时 Chromium 偶发挂住（实测约 1/8），重试一次比让状态灯红五分钟准确。
+# 真正不可达时一轮探活会多花一次超时预算，环境很多时再按环境做并发。
 RETRY_DELAY_SECONDS = 1.0
 
 
 def retryable(result: dict) -> bool:
-    """只有快速失败的网络错误才值得重试：超时重试只会让一轮探活翻倍。"""
     if result.get("ok"):
         return False
     error = str(result.get("error") or "")
-    if "Timeout" in error or "浏览器超时" in error:
-        return False
-    return any(code in error for code in RETRYABLE_ERRORS)
+    # 执行器本身有问题，重试没有意义
+    return "缺少 probe-url.mjs" not in error and "无法启动执行器浏览器" not in error
 
 
 async def run_probe(runner_root: Path, url: str, proxy_url: str | None) -> dict:
@@ -84,7 +76,8 @@ def parse_output(stdout: bytes) -> dict:
 def describe(result: dict) -> tuple[bool, str]:
     """把结果翻译成「能否执行」和一句给人看的话。
 
-    页面 200 不等于能用：脚本 404 时门户会一直停在加载页，正文是空的。
+    页面 200 不等于能用：脚本 404 时门户会停在加载页，标题和正文都拿不到；
+只有标题有值、正文还没渲染的过渡态仍算可打开。
     """
     if not result.get("ok"):
         return False, f"执行器打不开被测地址：{result.get('error') or '未知错误'}"
@@ -92,10 +85,16 @@ def describe(result: dict) -> tuple[bool, str]:
     body_len = int(result.get("bodyLen") or 0)
     if status is not None and status >= 400:
         return False, f"执行器打开被测地址返回 HTTP {status}"
+    title = (result.get("title") or "").strip()
     if body_len == 0:
+        # 登录页/加载过渡页常见「标题有了、正文还没渲染」，这不代表打不开；
+        # 标题和正文都空才按白屏处理。
+        if title:
+            return True, (
+                f"执行器可打开「{title}」 · HTTP {status or 200} · 首屏暂无正文"
+            )
         return False, (
             f"页面 HTTP {status or 200} 但正文为空（可能脚本或接口加载失败）"
         )
-    title = (result.get("title") or "").strip()
     label = f"「{title}」" if title else ""
     return True, f"执行器打开正常{label} · HTTP {status or 200} · 正文 {body_len} 字"

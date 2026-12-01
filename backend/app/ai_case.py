@@ -26,7 +26,7 @@ from .yamlcheck import validate as validate_yaml
 log = logging.getLogger("ai_case")
 
 # 模型服务偶发主动断开（负载高、网关重连）时，在还没有吐出内容前重试
-STREAM_ATTEMPTS = 3
+STREAM_ATTEMPTS = 4
 STREAM_RETRY_STATUSES = {429, 500, 502, 503, 504}
 
 
@@ -950,6 +950,25 @@ def build_messages(
     return [{"role": "system", "content": system}, *history]
 
 
+def _reasoning_off_payload(config: ProjectModelConfig) -> dict:
+    """关闭思考的请求参数。
+
+    当前网关上的 GLM 系（实测 mlamp/glm-5.3）没有真正的关闭开关：
+    reasoning_effort / chat_template_kwargs 只是把推理从 reasoning_content
+    搬进 content，模型会停在「让我再想想」而不再输出 YAML。对该系列保持默认，
+    让思考留在 reasoning_content，正文才是用例。
+    """
+    if config.reasoning_enabled is not False:
+        return {}
+    family = f"{config.model_family or ''} {config.model_name or ''}".lower()
+    if "glm" in family:
+        return {}
+    return {
+        "chat_template_kwargs": {"enable_thinking": False},
+        "reasoning_effort": "none",
+    }
+
+
 async def call_model(
     config: ProjectModelConfig,
     messages: list[dict],
@@ -970,10 +989,8 @@ async def call_model(
         "max_tokens": max_tokens,
     }
     # 推理模型默认会把 token 大量花在思考上，甚至把 max_tokens 烧光、content 返回 null。
-    # 实测 chat_template_kwargs 能彻底关掉；但换到别的服务端可能不认这个字段，
-    # 所以 400 时去掉它重试一次。
-    if config.reasoning_enabled is False:
-        payload["chat_template_kwargs"] = {"enable_thinking": False}
+    # 关闭参数按模型族决定，见 _reasoning_off_payload；不认的字段在 400 时逐个去掉。
+    payload.update(_reasoning_off_payload(config))
 
     headers = {
         "Authorization": f"Bearer {config.api_key or ''}",
@@ -983,8 +1000,10 @@ async def call_model(
 
     async with _model_client(timeout) as client:
         response = await client.post(url, json=payload, headers=headers)
-        if response.status_code == 400 and "chat_template_kwargs" in payload:
-            payload.pop("chat_template_kwargs")
+        for key in ("chat_template_kwargs", "reasoning_effort"):
+            if response.status_code != 400 or key not in payload:
+                break
+            payload.pop(key, None)
             response = await client.post(url, json=payload, headers=headers)
         response.raise_for_status()
         data = response.json()
@@ -1080,6 +1099,7 @@ async def stream_model(
     *,
     timeout: float = 180.0,
     usage_out: dict | None = None,
+    reasoning_out: list[str] | None = None,
 ) -> AsyncIterator[str]:
     """流式调模型：逐个 content 片段 yield。OpenAI 兼容的 SSE 格式。
 
@@ -1098,8 +1118,7 @@ async def stream_model(
         "stream": True,
         "stream_options": {"include_usage": True},
     }
-    if config.reasoning_enabled is False:
-        payload["chat_template_kwargs"] = {"enable_thinking": False}
+    payload.update(_reasoning_off_payload(config))
 
     headers = {
         "Authorization": f"Bearer {config.api_key or ''}",
@@ -1113,8 +1132,12 @@ async def stream_model(
             try:
                 async with client.stream("POST", url, json=payload, headers=headers) as response:
                     if response.status_code == 400:
-                        # 有些服务端不认这两个扩展字段；逐个去掉再试
-                        for key in ("stream_options", "chat_template_kwargs"):
+                        # 有些服务端不认这些扩展字段；逐个去掉再试
+                        for key in (
+                            "stream_options",
+                            "chat_template_kwargs",
+                            "reasoning_effort",
+                        ):
                             if key in payload:
                                 payload.pop(key, None)
                                 break
@@ -1150,6 +1173,12 @@ async def stream_model(
                         if usage_out is not None and isinstance(obj.get("usage"), dict):
                             usage_out.update(obj["usage"])
                         delta = (obj.get("choices") or [{}])[0].get("delta") or {}
+                        # 当前网关的 GLM 流式会把答案写在 reasoning_content、content 为空，
+                        # 调用方拿它做回退，避免整轮只剩空回复。
+                        if reasoning_out is not None:
+                            reason = delta.get("reasoning_content") or delta.get("reasoning")
+                            if reason:
+                                reasoning_out.append(str(reason))
                         piece = delta.get("content")
                         if piece:
                             yielded = True
@@ -1281,9 +1310,12 @@ async def draft_stream(
         mode=mode,
     )
     parts: list[str] = []
+    reasoning_parts: list[str] = []
     usage: dict = {}
     try:
-        async for piece in stream_model(config, messages, usage_out=usage):
+        async for piece in stream_model(
+            config, messages, usage_out=usage, reasoning_out=reasoning_parts
+        ):
             parts.append(piece)
             yield {"event": "delta", "data": {"text": piece}}
     except (httpx.HTTPError, ValueError, RuntimeError) as exc:
@@ -1297,9 +1329,17 @@ async def draft_stream(
         return
 
     reply = "".join(parts)
-    yaml_text = extract_yaml(reply)
+    # 该网关的 GLM 流式只把内容写在 reasoning_content，content 为空。
+    # 用推理文本提取 YAML，但最终气泡不铺整段思考。
+    source = reply
+    fallback_used = False
+    if not reply.strip() and reasoning_parts:
+        source = "".join(reasoning_parts)
+        reply = ""
+        fallback_used = True
+    yaml_text = extract_yaml(source)
     yaml_text, usage = await ensure_yaml(
-        config, messages, reply, yaml_text, usage, retry=bool(current_yaml)
+        config, messages, source, yaml_text, usage, retry=bool(current_yaml)
     )
     errors: list[str] = []
     if yaml_text:
@@ -1308,12 +1348,15 @@ async def draft_stream(
     if yaml_text and not errors:
         try:
             reply, yaml_text, usage = await _cache_review(
-                config, messages, reply, yaml_text, usage
+                config, messages, source, yaml_text, usage
             )
         except httpx.HTTPError:
             # 补缓存这一步失败不影响已生成的内容
             pass
 
+    if fallback_used:
+        # 缓存复查可能带回一段正文（同样可能是推理），回退场景一律只给摘要
+        reply = ""
     reply, yaml_text, lock_violated, diff, steps = _finalize(
         reply, yaml_text, current_yaml, mode
     )

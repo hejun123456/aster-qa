@@ -51,9 +51,15 @@ def test_fast_network_errors_are_retried():
         assert retryable({"ok": False, "error": f"page.goto: net::{code} at ..."})
 
 
-def test_timeouts_are_not_retried():
-    assert not retryable({"ok": False, "error": "page.goto: Timeout 25000ms exceeded."})
-    assert not retryable({"ok": False, "error": "浏览器超时（40 秒）"})
+def test_timeouts_are_retried():
+    # Chromium 经 VPN 代理偶发挂住，超时也值得再试一次
+    assert retryable({"ok": False, "error": "page.goto: Timeout 30000ms exceeded."})
+    assert retryable({"ok": False, "error": "浏览器超时（40 秒）"})
+
+
+def test_executor_errors_are_not_retried():
+    assert not retryable({"ok": False, "error": "执行器缺少 probe-url.mjs"})
+    assert not retryable({"ok": False, "error": "无法启动执行器浏览器：x"})
 
 
 def test_success_is_not_retried():

@@ -23,6 +23,7 @@ import {
   createEnvironment,
   deleteEnvironment,
   getProjectEnvironments,
+  getProxyOptions,
   setEnvironmentVariables,
   updateEnvironment,
 } from '../api/environments';
@@ -292,6 +293,14 @@ export default function EnvironmentsCard({ projectId }: { projectId: string }) {
     refetchInterval: 60_000,
   });
 
+  const { data: proxyOptions = [] } = useQuery({
+    queryKey: ['proxy-options'],
+    queryFn: getProxyOptions,
+    staleTime: 5 * 60_000,
+  });
+  const proxyName = (code: string | null | undefined) =>
+    proxyOptions.find((item) => item.code === code)?.name;
+
   const openCreate = () => {
     setEditing(null);
     form.resetFields();
@@ -303,15 +312,23 @@ export default function EnvironmentsCard({ projectId }: { projectId: string }) {
     form.setFieldsValue({
       name: env.name,
       base_url: env.base_url,
+      proxy_option: env.proxy_option,
     });
     setFormOpen(true);
   };
 
   const save = useMutation({
-    mutationFn: (values: { name: string; base_url?: string }) =>
-      editing
-        ? updateEnvironment(editing.id, values)
-        : createEnvironment(projectId, values),
+    mutationFn: (values: {
+      name: string;
+      base_url?: string;
+      proxy_option?: string | null;
+    }) => {
+      // 空字符串表示显式选了「直连」，后端据此清掉已有出口
+      const payload = { ...values, proxy_option: values.proxy_option ?? '' };
+      return editing
+        ? updateEnvironment(editing.id, payload)
+        : createEnvironment(projectId, payload);
+    },
     onSuccess: () => {
       message.success(editing ? t('环境已更新') : t('环境已创建'));
       setFormOpen(false);
@@ -363,6 +380,12 @@ export default function EnvironmentsCard({ projectId }: { projectId: string }) {
             title: 'Base URL',
             dataIndex: 'base_url',
             render: (value: string | null) => value || '-',
+          },
+          {
+            title: t('网络出口'),
+            dataIndex: 'proxy_option',
+            width: 110,
+            render: (code: string | null) => proxyName(code) || t('直连'),
           },
           {
             title: t('变量'),
@@ -429,6 +452,22 @@ export default function EnvironmentsCard({ projectId }: { projectId: string }) {
           >
             <Input disabled={editing?.is_default} placeholder="https://staging.example.com" />
           </Form.Item>
+          {proxyOptions.length > 0 && (
+            <Form.Item
+              name="proxy_option"
+              label={t('网络出口')}
+              extra={t('需要访问内网时选择对应的 VPN；留空走直连')}
+            >
+              <Select
+                allowClear
+                placeholder={t('直连')}
+                options={proxyOptions.map((item) => ({
+                  value: item.code,
+                  label: item.name,
+                }))}
+              />
+            </Form.Item>
+          )}
         </Form>
       </Modal>
       <VariablesModal env={variablesFor} onClose={() => setVariablesFor(null)} />

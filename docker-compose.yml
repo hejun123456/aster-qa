@@ -18,6 +18,9 @@ x-backend-env: &backend-env
   # 执行器浏览器的出口代理：目标主机或通配符=代理地址，逗号分隔。
   # 例：10.128.18.201=http://127.0.0.1:8889,*.corp.example=http://127.0.0.1:8890
   BROWSER_PROXY_ROUTES: ${BROWSER_PROXY_ROUTES:-}
+  # 环境编辑里可选的网络出口：code:名称:代理地址，逗号分隔。
+  # 例：sinopharm:国药司库:http://127.0.0.1:8889,cnpc:CNPC:socks5://127.0.0.1:11081
+  BROWSER_PROXY_OPTIONS: ${BROWSER_PROXY_OPTIONS:-}
 
 services:
   postgres:

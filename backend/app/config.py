@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     # 代理属于部署信息，客户不需要也不应该在环境里配。
     #   例：10.128.18.201=http://127.0.0.1:8889,*.corp.example=http://127.0.0.1:8890
     browser_proxy_routes: str = ""
+    # 环境编辑里可选的网络出口：code:名称:代理地址，逗号分隔。
+    # 环境只存 code（vpn:<code>），真实地址和凭证留在部署配置里。
+    #   例：sinopharm:国药司库:http://127.0.0.1:8889,cnpc:CNPC:socks5://u:p@127.0.0.1:11081
+    browser_proxy_options: str = ""
 
     @property
     def runner_path(self) -> Path:

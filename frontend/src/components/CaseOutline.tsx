@@ -68,13 +68,20 @@ export default function CaseOutline({ steps, onJump }: Props) {
     const children = group.steps.map((step) => ({
       key: `step-${step.case_index}-${step.index}`,
       title: (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%' }}>
-          <Tag color="processing" style={{ marginInlineEnd: 0 }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 4, width: '100%', minWidth: 0 }}>
+          <Tag color="processing" style={{ marginInlineEnd: 0, flexShrink: 0 }}>
             {stepKindLabel(step.kind)}
           </Tag>
           <Typography.Text
-            style={{ fontSize: 12, maxWidth: 150 }}
-            ellipsis={{ tooltip: step.text }}
+            title={step.text}
+            style={{
+              fontSize: 12,
+              flex: 1,
+              minWidth: 0,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
           >
             {step.text}
           </Typography.Text>
@@ -84,15 +91,24 @@ export default function CaseOutline({ steps, onJump }: Props) {
     return {
       key: `case-${group.case_index}`,
       title: (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: '100%' }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%', minWidth: 0 }}>
           <Typography.Text
             strong
-            style={{ fontSize: 12, maxWidth: 150 }}
-            ellipsis={{ tooltip: group.name }}
+            title={group.name}
+            style={{
+              fontSize: 12,
+              flex: 1,
+              minWidth: 0,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
           >
             {group.name || t('用例 {n}', { n: group.case_index + 1 })}
           </Typography.Text>
-          <Tag style={{ marginInlineEnd: 0 }}>{t('{n} 步', { n: group.steps.length })}</Tag>
+          <Tag style={{ marginInlineEnd: 0, flexShrink: 0 }}>
+            {t('{n} 步', { n: group.steps.length })}
+          </Tag>
         </span>
       ),
       ...(children.length ? { children } : {}),
@@ -156,6 +172,7 @@ export default function CaseOutline({ steps, onJump }: Props) {
         <Tree
           blockNode
           showLine
+          className="qa-case-outline"
           height={screens.lg ? 540 : 280}
           treeData={treeData}
           expandedKeys={expandedKeys}

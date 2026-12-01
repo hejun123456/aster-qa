@@ -731,12 +731,20 @@ export interface Environment {
   base_url: string | null;
   /** 该环境浏览器出站代理，例如 http://host.docker.internal:8889 */
   proxy_url: string | null;
+  /** 网络出口 code；部署配置里映射到具体代理 */
+  proxy_option: string | null;
   is_default: boolean;
   variables: EnvironmentVariable[];
   /** 最近一次执行器侧探测结果；还没探过时为 null */
   health_ok: boolean | null;
   health_checked_at: string | null;
   health_message: string | null;
+}
+
+/** 部署时配置的网络出口；界面只拿得到名称。 */
+export interface ProxyOption {
+  code: string;
+  name: string;
 }
 
 export interface EnvironmentVariableInput {

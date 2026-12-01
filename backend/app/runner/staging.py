@@ -77,9 +77,22 @@ const setup = defineProjectSetup<ProjectContext>({
     // 环境级出站代理：只给浏览器设置，不注入进程级 HTTP_PROXY，
     // 否则模型请求和数据库连接也会被带进 VPN。
     const proxyServer = process.env.QA_PROXY_SERVER;
+    // 代理地址可带凭证（socks5://user:****@host:port），Playwright 要拆成字段
+    const proxy = proxyServer
+      ? (() => {
+          const u = new URL(proxyServer);
+          const auth = u.username
+            ? {
+                username: decodeURIComponent(u.username),
+                password: decodeURIComponent(u.password),
+              }
+            : {};
+          return { server: `${u.protocol}//${u.host}`, ...auth };
+        })()
+      : undefined;
     const browser = await chromium.launch({
       headless: env.HEADLESS !== 'false',
-      proxy: proxyServer ? { server: proxyServer } : undefined,
+      proxy,
       args: noSandbox ? ['--no-sandbox', '--disable-dev-shm-usage'] : [],
     });
     // 跨 run 的登录会话：正常 run 注入 storageState 缓存；登录初始化 run

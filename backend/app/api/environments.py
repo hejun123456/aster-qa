@@ -5,6 +5,8 @@ import uuid
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select, update
 
+from ..browser_proxy import list_proxy_options as _proxy_options
+from ..browser_proxy import parse_options
 from ..config import get_settings
 from ..crypto import encrypt_secret
 from ..deps import CurrentUser, DbSession, require_project_access, require_team_role
@@ -32,6 +34,17 @@ from ..schemas import (
 )
 
 router = APIRouter(tags=["environments"])
+
+
+def _proxy_value(code: str | None) -> str | None:
+    """把界面选的出口 code 换成数据库里的 vpn:<code>；空表示直连。"""
+    code = (code or "").strip()
+    if not code:
+        return None
+    known = {item[0] for item in parse_options(get_settings().browser_proxy_options)}
+    if code not in known:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "未知的网络出口")
+    return f"vpn:{code}"
 
 
 async def _require_env(db, environment_id: uuid.UUID, user, minimum: str = "member"):
@@ -97,12 +110,22 @@ async def _env_out(
         code=env.code,
         base_url=env.base_url,
         proxy_url=env.proxy_url,
+        proxy_option=env.proxy_url[4:]
+        if (env.proxy_url or "").startswith("vpn:")
+        else None,
         is_default=env.is_default,
         variables=await _variables(db, env.id),
         health_ok=health.ok if health is not None else None,
         health_checked_at=health.finished_at if health is not None else None,
         health_message=health.message if health is not None else None,
     )
+
+
+@router.get("/api/proxy-options")
+async def list_proxy_options(user: CurrentUser) -> list[dict[str, str]]:
+    """环境编辑里的网络出口选项；只返回名称，代理地址留在部署配置里。"""
+    _ = user
+    return _proxy_options()
 
 
 @router.get(
@@ -180,7 +203,9 @@ async def create_environment(
         name=name,
         code=await next_environment_code(db, project_id, name),
         base_url=(body.base_url or "").strip() or None,
-        proxy_url=(body.proxy_url or "").strip() or None,
+        proxy_url=_proxy_value(body.proxy_option)
+        or (body.proxy_url or "").strip()
+        or None,
         is_default=False,
         created_by=user.id,
     )
@@ -233,7 +258,9 @@ async def update_environment(
                 )
         else:
             env.base_url = wanted
-    if body.proxy_url is not None:
+    if body.proxy_option is not None:
+        env.proxy_url = _proxy_value(body.proxy_option)
+    elif body.proxy_url is not None:
         env.proxy_url = body.proxy_url.strip() or None
     await db.commit()
     await db.refresh(env)

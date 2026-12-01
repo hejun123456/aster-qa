@@ -1,5 +1,11 @@
 import { http } from './client';
-import type { Environment, EnvironmentVariableInput } from './types';
+import type { Environment, EnvironmentVariableInput, ProxyOption } from './types';
+
+/** 环境可选的网络出口（部署配置决定），只有名称。 */
+export async function getProxyOptions(): Promise<ProxyOption[]> {
+  const { data } = await http.get<ProxyOption[]>('/api/proxy-options');
+  return data;
+}
 
 export async function getProjectEnvironments(projectId: string): Promise<Environment[]> {
   const { data } = await http.get<Environment[]>(`/api/projects/${projectId}/environments`);
@@ -14,7 +20,12 @@ export async function getTeamEnvironments(teamId: string): Promise<Environment[]
 
 export async function createEnvironment(
   projectId: string,
-  input: { name: string; base_url?: string | null; proxy_url?: string | null },
+  input: {
+    name: string;
+    base_url?: string | null;
+    proxy_url?: string | null;
+    proxy_option?: string | null;
+  },
 ): Promise<Environment> {
   const { data } = await http.post<Environment>(
     `/api/projects/${projectId}/environments`,
@@ -25,7 +36,12 @@ export async function createEnvironment(
 
 export async function updateEnvironment(
   id: string,
-  input: { name?: string; base_url?: string | null; proxy_url?: string | null },
+  input: {
+    name?: string;
+    base_url?: string | null;
+    proxy_url?: string | null;
+    proxy_option?: string | null;
+  },
 ): Promise<Environment> {
   const { data } = await http.patch<Environment>(`/api/environments/${id}`, input);
   return data;

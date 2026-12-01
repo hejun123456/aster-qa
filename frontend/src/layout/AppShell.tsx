@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, Outlet, useLocation } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Dropdown, Form, Input, Modal, Select, Space, theme } from 'antd';
 import { ProLayout } from '@ant-design/pro-components';
@@ -11,6 +11,7 @@ import {
   FileSearchOutlined,
   MoonOutlined,
   PlayCircleOutlined,
+  ProfileOutlined,
   SunOutlined,
   TeamOutlined,
   UserOutlined,
@@ -34,6 +35,7 @@ const TITLE = 'Aster QA';
 const NAV_EN: Record<string, string> = {
   工作台: 'Dashboard',
   系统: 'Systems',
+  功能: 'Features',
   测试任务: 'Test tasks',
   执行记录: 'Executions',
   统计: 'Stats',
@@ -46,6 +48,7 @@ const NAV_EN: Record<string, string> = {
 const menuRoutes = [
   { path: '/', name: '工作台', icon: <DashboardOutlined /> },
   { path: '/projects', name: '系统', icon: <AppstoreOutlined /> },
+  { path: '/features', name: '功能', icon: <ProfileOutlined /> },
   { path: '/tasks', name: '测试任务', icon: <FileSearchOutlined /> },
   { path: '/executions', name: '执行记录', icon: <PlayCircleOutlined /> },
   { path: '/stats', name: '统计', icon: <BarChartOutlined /> },
@@ -54,8 +57,20 @@ const menuRoutes = [
 ];
 
 /** 详情页（/teams/:id、/runs/:id …）也要让父菜单保持高亮。 */
+// 切换测试团队后，详情页里的数据不属于新团队，回到对应列表重新选择
+const DETAIL_REDIRECTS: Array<[RegExp, string]> = [
+  [/^\/projects\/[^/]+/, '/projects'],
+  [/^\/features\/[^/]+/, '/features'],
+  [/^\/cases\//, '/features'],
+  [/^\/tasks\/[^/]+/, '/tasks'],
+  [/^\/executions\/[^/]+/, '/executions'],
+  [/^\/runs\//, '/executions'],
+  [/^\/teams\/[^/]+/, '/teams'],
+];
+
 const MENU_PREFIXES = [
   '/projects',
+  '/features',
   '/teams',
   '/users',
   '/tasks',
@@ -76,6 +91,7 @@ export default function AppShell() {
   const { isDark, toggle } = useTheme();
   const { token } = theme.useToken();
   const location = useLocation();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const { data: teams = [] } = useQuery({ queryKey: ['teams'], queryFn: getTeams });
@@ -97,8 +113,12 @@ export default function AppShell() {
     if (!id) return;
     setActiveTeam(id);
     setActiveTeamId(id);
-    // 切测试团队只换数据范围，不把人踢到测试团队页
+    // 切测试团队只换数据范围，不把人踢到测试团队页；详情页先回到列表，避免残留旧团队数据
     queryClient.invalidateQueries();
+    const redirect = DETAIL_REDIRECTS.find(([pattern]) =>
+      pattern.test(location.pathname),
+    );
+    if (redirect) navigate(redirect[1]);
   }
 
   const pwdMutation = useMutation({

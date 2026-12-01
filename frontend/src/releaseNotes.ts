@@ -23,6 +23,54 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.6.6',
+    date: '2026-12-01',
+    items: [
+      {
+        category: 'feature',
+        title: '功能列表成为独立菜单',
+        description:
+          '侧边栏新增「功能」：按当前测试团队的系统汇总功能，可按系统过滤、按名称或需求编号搜索，并支持新建、编辑、删除和设置上级功能，不用再逐层进入系统详情。',
+      },
+      {
+        category: 'improvement',
+        title: 'AI 生成用例界面重排',
+        description:
+          '目录、步骤、YAML 拆成三个独立区域，都能拖动调宽；步骤改成气泡卡片，和右侧 YAML 行块等高、滚动联动，选中时气泡与对应代码一起高亮。',
+      },
+      {
+        category: 'feature',
+        title: '保存用例可填写版本说明',
+        description:
+          '手工编辑和 AI 生成保存时都可以填写版本说明，记录在版本历史里，方便查看和回滚。',
+      },
+      {
+        category: 'fix',
+        title: '手工修改的 YAML 不再被覆盖',
+        description:
+          '在编辑页手工改完并保存后回到 AI 修改界面，会以数据库里的最新 YAML 为准，不再用旧草稿覆盖手工内容。',
+      },
+      {
+        category: 'fix',
+        title: '切换团队时回到列表并刷新',
+        description:
+          '在用例、系统、任务等详情页切换顶部测试团队时，会回到对应列表重新加载，不再残留上一个团队的数据。',
+      },
+    ],
+  },
+  {
+    version: '0.6.5',
+    date: '2026-12-01',
+    items: [
+      {
+        category: 'feature',
+        title: '执行器页面可以查看正在跑的任务',
+        description:
+          '执行器列表新增「当前任务」，显示每个执行器占用的 run、所属项目、已运行时长和用例进度；进度按已跑完的用例数计算，准备阶段显示「准备中」。',
+      },
+    ],
+  },
+  {
     version: '0.6.4',
     date: '2026-12-01',
     items: [

@@ -7,6 +7,7 @@ import {
   Button,
   Collapse,
   Form,
+  Modal,
   Input,
   Segmented,
   Select,
@@ -16,7 +17,11 @@ import {
   theme,
 } from 'antd';
 import { ProCard } from '@ant-design/pro-components';
-import { DownloadOutlined, SaveOutlined } from '@ant-design/icons';
+import {
+  DownloadOutlined,
+  SaveOutlined,
+  UnorderedListOutlined,
+} from '@ant-design/icons';
 import { Bubble, Prompts, Sender } from '@ant-design/x';
 import XMarkdown from '@ant-design/x-markdown';
 import { getProjectEnvironments } from '../api/environments';
@@ -38,7 +43,7 @@ import {
   type TrialStepOption,
 } from '../api/cases';
 import { getProjectDataSources } from '../api/datasources';
-import { getFeature } from '../api/features';
+import { getFeature, getFeatures } from '../api/features';
 import { getRun } from '../api/runs';
 import { apiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
@@ -105,8 +110,10 @@ export default function CaseDraft() {
   const [modelSteps, setModelSteps] = useState<CaseStep[] | null>(null);
   const [modelTestCases, setModelTestCases] = useState<TestCaseDoc[] | null>(null);
   const [stepOpts, setStepOpts] = useState<Record<string, StepOption>>({});
-  const chatSplit = useResizablePercent('qa-split-case-chat', 33, 22, 60);
-  const outlineSplit = useResizablePercent('qa-split-case-outline', 33, 18, 50);
+  const chatSplit = useResizablePercent('qa-split-case-chat', 36, 24, 60, true);
+  const outlineSplit = useResizablePercent('qa-split-case-outline', 18, 12, 32);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [outlineResizing, setOutlineResizing] = useState(false);
   const [appendMode, setAppendMode] = useState(false);
   const [viewMode, setViewMode] = useState<'yaml' | 'table'>('yaml');
   const [diff, setDiff] = useState<string | null>(null);
@@ -116,6 +123,12 @@ export default function CaseDraft() {
   const [trialError, setTrialError] = useState<string | null>(null);
   const [highlightKey, setHighlightKey] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [pendingSave, setPendingSave] = useState<{
+    name: string;
+    description?: string;
+  } | null>(null);
   const trialTimer = useRef<number | null>(null);
   const draftSaveSeq = useRef(0);
   const draftCleared = useRef(false);
@@ -168,10 +181,25 @@ export default function CaseDraft() {
     setDraftHydrated(true);
   }, [draftHydrated, draftLoading, draftTarget, serverDraft, draftKey, cid, fidParam]);
 
+  // 手工编辑页保存后回到 AI 界面：以数据库里的最新 YAML 为准，避免旧草稿把它覆盖
+  useEffect(() => {
+    if (!editing || !draftHydrated || !existing?.yaml_content) return;
+    setYaml((prev) =>
+      prev === existing.yaml_content ? prev : existing.yaml_content,
+    );
+  }, [editing, draftHydrated, existing?.yaml_content]);
+
   const { data: feature } = useQuery({
     queryKey: ['feature', fid],
     queryFn: () => getFeature(fid),
     enabled: Boolean(fid),
+  });
+  const featureProjectId = feature?.project_id;
+  // 新建模式下把项目里的功能列出来，方便直接在标题处切换
+  const { data: projectFeatures = [] } = useQuery({
+    queryKey: ['features', featureProjectId],
+    queryFn: () => getFeatures(featureProjectId as string),
+    enabled: Boolean(featureProjectId) && !editing,
   });
   const { data: datasources = [] } = useQuery({
     queryKey: ['project-datasources', feature?.project_id],
@@ -266,27 +294,30 @@ export default function CaseDraft() {
   }
 
   const save = useMutation({
-    mutationFn: async (v: { name: string; description?: string }) => {
+    mutationFn: async (v: {
+      name: string;
+      description?: string;
+      change_note?: string | null;
+    }) => {
       // 先把最新对话刷到数据库：新建时后端会把这份草稿挂到新用例上
       const state: CaseAiDraft = { messages, yaml, input };
       if (editing) await saveCaseAiDraft(cid as string, state);
       else await saveFeatureAiDraft(fid, state);
       const description = v.description?.trim() ?? '';
+      const payload = {
+        name: v.name,
+        description,
+        yaml_content: previewYaml,
+        change_note: v.change_note?.trim() || null,
+      };
       return editing
-        ? updateCase(cid as string, {
-            name: v.name,
-            description,
-            yaml_content: previewYaml,
-          })
-        : createCase(fid, {
-            name: v.name,
-            description,
-            yaml_content: previewYaml,
-          });
+        ? updateCase(cid as string, payload)
+        : createCase(fid, payload);
     },
     onSuccess: (saved) => {
       // 本机缓存可以清；数据库里的对话保留，下次打开「AI 修改用例」还能看到
       clearDraft(draftKey);
+      setNoteOpen(false);
       message.success(editing ? t('用例已更新') : t('用例已创建'));
       navigate(`/cases/${saved.id}`);
     },
@@ -483,69 +514,124 @@ export default function CaseDraft() {
   const yamlLineCount = previewYaml ? previewYaml.split('\n').length : 0;
 
   return (
-    <div style={{ padding: 20 }}>
+    <div className="qa-draft-page">
       <ModelConfigNotice projectId={feature?.project_id} action={t('用 AI 生成用例')} />
 
+      <Form
+      form={form}
+      layout="vertical"
+      onFinish={(v) => {
+        setPendingSave(v);
+        setNoteDraft('');
+        setNoteOpen(true);
+      }}
+    >
       <ProCard
         title={
-          <Space>
-            <span>{editing ? t('AI 修改用例') : t('新建用例')}</span>
-            <Typography.Text type="secondary" style={{ fontWeight: 400 }}>
-              {feature?.name ? t('功能：{name}', { name: feature.name }) : ''}
-            </Typography.Text>
+          <Space size={10} align="center">
+            <span className="qa-draft-badge">
+              <AiMascot size={24} state={busy ? 'thinking' : 'idle'} />
+            </span>
+            <span>
+              <span className="qa-draft-title">
+                {editing ? t('AI 修改用例') : t('新建用例')}
+              </span>
+              <span className="qa-draft-subtitle">
+                {editing ? (
+                  t('功能：{name}', { name: feature?.name ?? '' })
+                ) : (
+                  <Select
+                    size="small"
+                    variant="borderless"
+                    className="qa-draft-feature-select"
+                    value={fid || undefined}
+                    showSearch
+                    optionFilterProp="label"
+                    popupMatchSelectWidth={false}
+                    placeholder={t('选择功能')}
+                    options={projectFeatures.map((item) => ({
+                      value: item.id,
+                      label: item.name,
+                    }))}
+                    onChange={(value) => navigate(`/cases/new/${value}`)}
+                  />
+                )}
+              </span>
+            </span>
           </Space>
         }
         extra={
-          editing ? (
-            <Link to={`/cases/${cid}`}>{t('返回用例')}</Link>
-          ) : (
-            <Link to={`/features/${fid}`}>{t('返回功能')}</Link>
-          )
+          <Space size={8} align="center" wrap>
+            <Form.Item
+              name="name"
+              noStyle
+              rules={[{ required: true, message: t('请输入用例名称') }]}
+            >
+              <Input
+                className="qa-draft-name-input"
+                placeholder={t('用例名称')}
+                allowClear
+              />
+            </Form.Item>
+            <Form.Item name="description" noStyle>
+              <Input
+                className="qa-draft-desc-input"
+                placeholder={t('描述（可留空）')}
+                allowClear
+              />
+            </Form.Item>
+            <Tooltip title={canSave ? '' : t('需要 YAML 通过校验后才能保存')}>
+              <Button
+                type="primary"
+                icon={<SaveOutlined />}
+                htmlType="submit"
+                loading={save.isPending}
+                disabled={!canSave}
+              >
+                {editing ? t('保存修改') : t('创建用例')}
+              </Button>
+            </Tooltip>
+            {editing ? (
+              <Link to={`/cases/${cid}`}>{t('返回用例')}</Link>
+            ) : (
+              <Link to={`/features/${fid}`}>{t('返回功能')}</Link>
+            )}
+          </Space>
         }
-        bodyStyle={{ padding: 12 }}
+        bodyStyle={{ padding: 14 }}
       >
-        <div ref={chatSplit.containerRef} className="qa-split-row">
-          {/* 左：对话 —— Ant Design X 的 Bubble / Prompts / Sender */}
+        <div ref={chatSplit.containerRef} className="qa-split-row qa-draft-split-row">
+          {/* 对话：视觉上在右侧（row-reverse 调换），DOM 顺序保持 */}
           <div
             className="qa-split-pane"
             style={{
               flex: `0 0 ${chatSplit.percent}%`,
-              paddingRight: 6,
+              paddingLeft: 6,
             }}
           >
-            <div
-              style={{
-                height: 620,
-                display: 'flex',
-                flexDirection: 'column',
-                background: token.colorFillQuaternary,
-                borderRadius: 12,
-                padding: 12,
-              }}
-            >
+            <div className="qa-draft-chat">
+              <div className="qa-draft-chat-head">
+                <span className="qa-draft-chat-title">{t('对话')}</span>
+                <span className={`qa-draft-dot${busy ? ' is-busy' : ''}`}>
+                  {busy ? t('思考中') : t('就绪')}
+                </span>
+              </div>
+              <div className="qa-draft-chat-body">
               {messages.length === 0 ? (
-                <div style={{ flex: 1, overflowY: 'auto' }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      gap: 6,
-                      padding: '12px 0 4px',
-                    }}
-                  >
-                    <AiMascot size={72} state={busy ? 'thinking' : 'idle'} />
-                    <Typography.Title level={5} style={{ margin: '8px 0 0' }}>
-                      {t('告诉我你想测什么')}
-                    </Typography.Title>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      {t('模型会把它写成可执行的用例，不需要懂 YAML，也不需要写选择器')}
-                    </Typography.Text>
+                <div className="qa-draft-empty">
+                  <div className="qa-draft-empty-glow">
+                    <AiMascot size={64} state={busy ? 'thinking' : 'idle'} />
                   </div>
+                  <Typography.Title level={5} style={{ margin: '2px 0 0' }}>
+                    {t('告诉我你想测什么')}
+                  </Typography.Title>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {t('模型会把它写成可执行的用例，不需要懂 YAML，也不需要写选择器')}
+                  </Typography.Text>
                   <Prompts
                     vertical
                     title={t('试试这些')}
-                    style={{ marginTop: 16 }}
+                    className="qa-draft-prompts"
                     items={EXAMPLES.map((example, index) => ({
                       key: String(index),
                       label: t(example),
@@ -555,7 +641,7 @@ export default function CaseDraft() {
                 </div>
               ) : (
                 <Bubble.List
-                  style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}
+                  style={{ flex: 1, minHeight: 0 }}
                   autoScroll
                   items={[
                     ...messages
@@ -599,43 +685,43 @@ export default function CaseDraft() {
                   }}
                 />
               )}
-
-              <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {t('本轮模式')}
-                </Typography.Text>
-                <Segmented
-                  size="small"
-                  value={appendMode ? 'append' : 'rewrite'}
-                  onChange={(value) => setAppendMode(value === 'append')}
-                  disabled={!previewYaml || busy}
-                  options={[
-                    { label: t('改写'), value: 'rewrite' },
-                    { label: t('续写（锁定前缀）'), value: 'append' },
-                  ]}
-                />
               </div>
-
-              <Sender
-                value={input}
-                onChange={setInput}
-                loading={busy}
-                onSubmit={(text) => send(text)}
-                placeholder={t('描述要测什么，或要求修改（Enter 发送，Shift+Enter 换行）')}
-                style={{ marginTop: 12 }}
-              />
-
-              <div style={{ marginTop: 4, textAlign: 'right' }}>
-                <Tooltip title={t('只清空聊天记录，右侧 YAML 保留')}>
-                  <Button
-                    type="link"
-                    size="small"
-                    disabled={busy}
-                    onClick={clearConversation}
-                  >
-                    {t('清空对话')}
-                  </Button>
-                </Tooltip>
+              <div className="qa-draft-composer">
+                <div className="qa-draft-modebar">
+                  <Space size={6}>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {t('本轮模式')}
+                    </Typography.Text>
+                    <Segmented
+                      size="small"
+                      value={appendMode ? 'append' : 'rewrite'}
+                      onChange={(value) => setAppendMode(value === 'append')}
+                      disabled={!previewYaml || busy}
+                      options={[
+                        { label: t('改写'), value: 'rewrite' },
+                        { label: t('续写（锁定前缀）'), value: 'append' },
+                      ]}
+                    />
+                  </Space>
+                  <Tooltip title={t('只清空聊天记录，右侧 YAML 保留')}>
+                    <Button
+                      type="link"
+                      size="small"
+                      disabled={busy}
+                      onClick={clearConversation}
+                    >
+                      {t('清空对话')}
+                    </Button>
+                  </Tooltip>
+                </div>
+                <Sender
+                  value={input}
+                  onChange={setInput}
+                  loading={busy}
+                  onSubmit={(text) => send(text)}
+                  placeholder={t('描述要测什么，或要求修改（Enter 发送，Shift+Enter 换行）')}
+                  style={{ marginTop: 0 }}
+                />
               </div>
             </div>
           </div>
@@ -647,31 +733,10 @@ export default function CaseDraft() {
             aria-label={t('调整对话宽度')}
           />
 
-          {/* 右：步骤 / YAML 对照 —— 用主题色而不是写死的深色 */}
-          <div className="qa-split-pane" style={{ flex: '1 1 0', paddingLeft: 6 }}>
-            <div
-              style={{
-                minHeight: 620,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: 8,
-                  padding: '8px 12px',
-                  border: `1px solid ${token.colorBorderSecondary}`,
-                  borderRadius: 10,
-                  fontSize: 12,
-                  color: token.colorTextSecondary,
-                  background: token.colorFillQuaternary,
-                }}
-              >
+          {/* 步骤 / YAML：视觉上在左侧 */}
+          <div className="qa-split-pane" style={{ flex: '1 1 0', paddingRight: 6 }}>
+            <div className="qa-draft-right">
+              <div className="qa-draft-toolbar">
                 <Space size={8} wrap>
                   <span>{t('步骤 / YAML 预览')}</span>
                   <Segmented
@@ -684,6 +749,15 @@ export default function CaseDraft() {
                       { label: t('测试用例表'), value: 'table' },
                     ]}
                   />
+                  <Button
+                    size="small"
+                    icon={<UnorderedListOutlined />}
+                    type={outlineOpen ? 'primary' : 'default'}
+                    disabled={!previewYaml}
+                    onClick={() => setOutlineOpen((value) => !value)}
+                  >
+                    {t('目录')}
+                  </Button>
                   <Space size={4}>
                     <span>{t('试跑环境')}</span>
                     <Select
@@ -700,6 +774,7 @@ export default function CaseDraft() {
                   </Space>
                 </Space>
                 <Space size={8}>
+                  <EnvVariableHint projectId={feature?.project_id} compact />
                   <span>
                     {previewYaml ? t('{n} 行', { n: yamlLineCount }) : t('还没有内容')}
                     {validation?.ok
@@ -718,62 +793,91 @@ export default function CaseDraft() {
                 </Space>
               </div>
 
+              <div className="qa-draft-workspace" ref={outlineSplit.containerRef}>
+              {previewYaml && (
+                <>
+                  <div
+                    className={`qa-draft-outline${outlineOpen ? ' is-open' : ''}${
+                      outlineResizing ? ' is-resizing' : ''
+                    }`}
+                    style={{ width: outlineOpen ? `${outlineSplit.percent}%` : 0 }}
+                  >
+                    <CaseOutline steps={steps} onJump={jumpTo} />
+                  </div>
+                  {outlineOpen && (
+                    <div
+                      className="qa-split-handle"
+                      {...outlineSplit.handleProps}
+                      onPointerDown={(event) => {
+                        setOutlineResizing(true);
+                        outlineSplit.handleProps.onPointerDown(event);
+                      }}
+                      onPointerUp={(event) => {
+                        outlineSplit.handleProps.onPointerUp(event);
+                        setOutlineResizing(false);
+                      }}
+                      style={{ color: token.colorTextTertiary }}
+                      aria-label={t('调整目录宽度')}
+                    />
+                  )}
+                </>
+              )}
+              <div className="qa-draft-preview">
               {previewYaml ? (
                 viewMode === 'table' ? (
                   <CaseTestTable cases={testCases} />
                 ) : (
-                <div ref={outlineSplit.containerRef} className="qa-split-row">
-                  <div
-                    className="qa-split-pane"
-                    style={{ flex: `0 0 ${outlineSplit.percent}%`, paddingRight: 6 }}
-                  >
-                    <CaseOutline steps={steps} onJump={jumpTo} />
-                  </div>
-                  <div
-                    className="qa-split-handle"
-                    {...outlineSplit.handleProps}
-                    style={{ color: token.colorTextTertiary }}
-                    aria-label={t('调整目录宽度')}
+                  <StepYamlPanel
+                    yaml={previewYaml}
+                    steps={steps}
+                    options={stepOpts}
+                    onOptionChange={(key, option) =>
+                      setStepOpts((prev) => ({ ...prev, [key]: option }))
+                    }
+                    trial={trial}
+                    trialBusy={trialBusy}
+                    onTrial={(caseIndex, stepLimit) =>
+                      startTrial(caseIndex, stepLimit)
+                    }
+                    highlightKey={highlightKey ?? undefined}
+                    onSelectStep={(key) => setHighlightKey(key)}
+                    datasources={datasources}
+                    validation={validation}
+                    onClearYaml={() => {
+                      setYaml(null);
+                      setModelSteps([]);
+                      setStepOpts({});
+                      setDiff(null);
+                      setTrial(null);
+                    }}
                   />
-                  <div className="qa-split-pane" style={{ flex: '1 1 0', paddingLeft: 6 }}>
-                    <StepYamlPanel
-                      yaml={previewYaml}
-                      steps={steps}
-                      options={stepOpts}
-                      onOptionChange={(key, option) =>
-                        setStepOpts((prev) => ({ ...prev, [key]: option }))
-                      }
-                      trial={trial}
-                      trialBusy={trialBusy}
-                      onTrial={(caseIndex, stepLimit) =>
-                        startTrial(caseIndex, stepLimit)
-                      }
-                      highlightKey={highlightKey ?? undefined}
-                      datasources={datasources}
-                    />
-                  </div>
-                </div>
                 )
               ) : (
-                <div
-                  style={{
-                    minHeight: 460,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 10,
-                    border: `1px dashed ${token.colorBorderSecondary}`,
-                    borderRadius: 10,
-                  }}
-                >
-                  <AiMascot size={48} state={busy ? 'thinking' : 'idle'} />
+                <div className="qa-draft-placeholder">
+                  <div className="qa-draft-empty-glow">
+                    <AiMascot size={48} state={busy ? 'thinking' : 'idle'} />
+                  </div>
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                     {t('生成的 YAML 会出现在这里')}
                   </Typography.Text>
+                  <div className="qa-draft-steps">
+                    <div className="qa-draft-step">
+                      <b>1</b>
+                      <span>{t('在左侧描述要测什么')}</span>
+                    </div>
+                    <div className="qa-draft-step">
+                      <b>2</b>
+                      <span>{t('模型生成后在这里预览步骤和 YAML')}</span>
+                    </div>
+                    <div className="qa-draft-step">
+                      <b>3</b>
+                      <span>{t('可以试跑验证，再保存为用例')}</span>
+                    </div>
+                  </div>
                 </div>
               )}
-            </div>
+              </div>
+              </div>
 
             {trialBusy && (
               <Alert
@@ -840,93 +944,32 @@ export default function CaseDraft() {
               />
             )}
 
-            <EnvVariableHint projectId={feature?.project_id} style={{ marginTop: 8 }} />
-
-            {previewYaml && (
-              <>
-                <div style={{ marginTop: 8, textAlign: 'right' }}>
-                  <Tooltip title={t('只清空右侧 YAML，聊天记录保留')}>
-                    <Button
-                      type="link"
-                      size="small"
-                      danger
-                      onClick={() => {
-                        setYaml(null);
-                        setModelSteps([]);
-                        setStepOpts({});
-                        setDiff(null);
-                        setTrial(null);
-                      }}
-                    >
-                      {t('清空 YAML')}
-                    </Button>
-                  </Tooltip>
-                </div>
-                {validation?.ok ? (
-                  <Alert
-                    type="success"
-                    showIcon
-                    style={{ marginTop: 8 }}
-                    message={t('YAML 校验通过，解析出 {n} 个用例', { n: validation.case_count })}
-                  />
-                ) : (
-                  <Alert
-                    type="error"
-                    showIcon
-                    style={{ marginTop: 8 }}
-                    message={t('YAML 校验不通过')}
-                    description={
-                      <ul style={{ margin: 0, paddingLeft: 18 }}>
-                        {(validation?.errors ?? []).map((e, i) => (
-                          <li key={i}>{e}</li>
-                        ))}
-                      </ul>
-                    }
-                  />
-                )}
-
-                <Form form={form} layout="vertical" onFinish={(v) => save.mutate(v)}>
-                  <Form.Item
-                    name="name"
-                    label={t('用例名称')}
-                    style={{ marginTop: 12, marginBottom: 8 }}
-                    rules={[{ required: true, message: t('请输入用例名称') }]}
-                  >
-                    <Input placeholder={t('用例名称')} />
-                  </Form.Item>
-                  <Form.Item
-                    name="description"
-                    label={t('描述')}
-                    style={{ marginBottom: 8 }}
-                  >
-                    <Input.TextArea
-                      autoSize={{ minRows: 3, maxRows: 8 }}
-                      placeholder={t('可留空')}
-                    />
-                  </Form.Item>
-                  <Tooltip title={canSave ? '' : t('需要 YAML 通过校验后才能保存')}>
-                    <Button
-                      type="primary"
-                      icon={<SaveOutlined />}
-                      htmlType="submit"
-                      loading={save.isPending}
-                      disabled={!canSave}
-                    >
-                      {editing ? t('保存修改') : t('创建用例')}
-                    </Button>
-                  </Tooltip>
-                  <Typography.Paragraph
-                    type="secondary"
-                    style={{ fontSize: 12, marginTop: 8, marginBottom: 0 }}
-                  >
-                    {t('创建后可以真跑一遍验证效果。AI 靠视觉定位元素，描述越具体越稳 —— 写「页面中央蓝色的登录按钮」，别写「登录按钮」。')}
-                  </Typography.Paragraph>
-                </Form>
-              </>
-            )}
-          </div>
+            </div>
+        </div>
         </div>
       </ProCard>
+      </Form>
+      <Modal
+        open={noteOpen}
+        title={editing ? t('保存修改') : t('创建用例')}
+        onCancel={() => setNoteOpen(false)}
+        onOk={() => {
+          if (pendingSave) {
+            save.mutate({ ...pendingSave, change_note: noteDraft });
+          }
+        }}
+        confirmLoading={save.isPending}
+      >
+        <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
+          {t('版本说明会记在这次版本里，方便以后查看和回滚')}
+        </Typography.Paragraph>
+        <Input
+          value={noteDraft}
+          onChange={(event) => setNoteDraft(event.target.value)}
+          placeholder={t('可留空，例如：调整登录失败断言')}
+          allowClear
+        />
+      </Modal>
     </div>
   );
 }

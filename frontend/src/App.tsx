@@ -12,6 +12,7 @@ const TeamDetail = lazy(() => import('./pages/TeamDetail'));
 const ProjectDetail = lazy(() => import('./pages/ProjectDetail'));
 const FlowEditor = lazy(() => import('./pages/FlowEditor'));
 const Projects = lazy(() => import('./pages/Projects'));
+const Features = lazy(() => import('./pages/Features'));
 const FeatureDetail = lazy(() => import('./pages/FeatureDetail'));
 const CaseEditor = lazy(() => import('./pages/CaseEditor'));
 const CaseDraft = lazy(() => import('./pages/CaseDraft'));
@@ -58,6 +59,7 @@ export default function App() {
         <Route path="/teams/:tid" element={<TeamDetail />} />
         <Route path="/users" element={<Users />} />
         <Route path="/projects" element={<Projects />} />
+        <Route path="/features" element={<Features />} />
         <Route path="/projects/:pid" element={<ProjectDetail />} />
         <Route path="/projects/:pid/flows/:fid" element={<FlowEditor />} />
         <Route path="/features/:fid" element={<FeatureDetail />} />

@@ -20,6 +20,16 @@ export const pages: Record<string, string> = {
   类型: 'Type',
   环境: 'Environment',
   功能: 'Features',
+  按系统过滤: 'Filter by system',
+  系统详情: 'System details',
+  '按系统维护功能；顶栏切换测试团队':
+    'Maintain features per system; switch teams in the top bar',
+  '删除这个功能？': 'Delete this feature?',
+  '功能下还有用例或子功能时会被拒绝。':
+    'It is rejected when the feature still has test cases or child features.',
+  搜索功能名或需求编号: 'Search feature name or requirement ID',
+  '当前团队所有系统的功能，可按系统过滤；顶栏切换测试团队':
+    'Features from every system in the current team; filter by system. Switch teams in the top bar.',
   用例: 'Test cases',
   标签: 'Tags',
   模型: 'Model',

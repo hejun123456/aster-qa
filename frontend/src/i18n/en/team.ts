@@ -381,6 +381,10 @@ export const team: Record<string, string> = {
   执行器列表: 'Runner list',
   没有在线执行器: 'No online runners',
   槽位: 'Slots',
+  当前任务: 'Current runs',
+  空闲: 'Idle',
+  准备中: 'Preparing',
+  '已运行 {duration}': 'Running for {duration}',
   心跳: 'Heartbeat',
   启动时间: 'Started at',
   '另有 {n} 个失联 worker 心跳；它们名下的 run 会被自动恢复。':

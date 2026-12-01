@@ -28,6 +28,7 @@ interface CaseFormValues {
   priority?: Priority | null;
   defect_ids?: string;
   stage_override?: FeatureStage | null;
+  change_note?: string;
 }
 
 export default function CaseEditor() {
@@ -181,6 +182,16 @@ export default function CaseEditor() {
                       rules={[{ required: true, message: t('请输入 YAML 内容') }]}
                     >
                       <YamlEditor rows={18} />
+                    </Form.Item>
+                    <Form.Item
+                      name="change_note"
+                      label={t('版本说明')}
+                      tooltip={t('保存后会记在这次版本里，方便以后查看和回滚')}
+                    >
+                      <Input
+                        placeholder={t('可留空，例如：手工补充登录失败断言')}
+                        allowClear
+                      />
                     </Form.Item>
                     <Button
                       type="primary"

@@ -1088,6 +1088,21 @@ class PreflightOut(BaseModel):
     environment_name: str
 
 
+class WorkerRunOut(BaseModel):
+    """执行器当前占用的 run；进度按已跑完的用例数推算。"""
+
+    id: uuid.UUID
+    task_id: uuid.UUID | None = None
+    task_name: str | None = None
+    batch_id: uuid.UUID | None = None
+    project_id: uuid.UUID | None = None
+    project_name: str | None = None
+    status: str
+    started_at: datetime | None = None
+    case_count: int = 0
+    progress: RunProgressOut = Field(default_factory=RunProgressOut)
+
+
 class WorkerOut(BaseModel):
     id: str
     hostname: str | None = None
@@ -1097,6 +1112,7 @@ class WorkerOut(BaseModel):
     heartbeat_at: datetime | None = None
     age_seconds: int = 0
     active_runs: int = 0
+    runs: list[WorkerRunOut] = []
 
 
 class WorkerStatusOut(BaseModel):

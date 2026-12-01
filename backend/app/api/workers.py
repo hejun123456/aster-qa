@@ -1,14 +1,16 @@
 """执行器与队列状态（只读，管理员可见）。"""
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from fastapi import APIRouter
 from sqlalchemy import func, select
 
+from .. import runner as runner_mod
 from ..config import get_settings
 from ..deps import CurrentUser, DbSession, require_people_admin
-from ..models import AppSetting, Run, WorkerHeartbeat
-from ..schemas import WorkerOut, WorkerStatusOut
+from ..models import AppSetting, Project, Run, TestTask, WorkerHeartbeat
+from ..schemas import RunProgressOut, WorkerOut, WorkerRunOut, WorkerStatusOut
 
 router = APIRouter(tags=["workers"])
 
@@ -40,6 +42,36 @@ async def worker_status(user: CurrentUser, db: DbSession) -> WorkerStatusOut:
             )
         ).all()
     }
+    # 每个执行器手上具体是哪些 run；进度从 operations.jsonl 的流水推（用例粒度）
+    runs_by_owner: dict[str, list[WorkerRunOut]] = {}
+    for run, task_name, project_name in (
+        await db.execute(
+            select(Run, TestTask.name, Project.name)
+            .outerjoin(TestTask, TestTask.id == Run.task_id)
+            .outerjoin(Project, Project.id == Run.project_id)
+            .where(Run.status.in_(_OCCUPYING), Run.owner_worker_id.is_not(None))
+            .order_by(Run.started_at)
+        )
+    ).all():
+        progress = RunProgressOut()
+        if run.result_dir:
+            progress = RunProgressOut(
+                **runner_mod.read_progress(Path(run.result_dir), 0)
+            )
+        runs_by_owner.setdefault(run.owner_worker_id or "", []).append(
+            WorkerRunOut(
+                id=run.id,
+                task_id=run.task_id,
+                task_name=task_name,
+                batch_id=run.batch_id,
+                project_id=run.project_id,
+                project_name=project_name,
+                status=run.status,
+                started_at=run.started_at,
+                case_count=len(run.case_ids or []) or (1 if run.is_debug else 0),
+                progress=progress,
+            )
+        )
     workers = [
         WorkerOut(
             id=row.id,
@@ -50,6 +82,7 @@ async def worker_status(user: CurrentUser, db: DbSession) -> WorkerStatusOut:
             heartbeat_at=row.heartbeat_at,
             age_seconds=max(0, int((now - row.heartbeat_at).total_seconds())),
             active_runs=active_by_owner.get(row.id, 0),
+            runs=runs_by_owner.get(row.id, []),
         )
         for row in rows
         if row.heartbeat_at >= cutoff

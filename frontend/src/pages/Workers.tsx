@@ -1,7 +1,8 @@
-import { Alert, Card, Col, Row, Space, Statistic, Table, Tag, Typography } from 'antd';
+import { Alert, Card, Col, Progress, Row, Space, Statistic, Table, Tag, Typography } from 'antd';
 import { PageContainer } from '@ant-design/pro-components';
 import { useQuery } from '@tanstack/react-query';
 import { getWorkerStatus } from '../api/workers';
+import type { WorkerRun } from '../api/types';
 import { fmtDateTime, fmtDuration } from '../lib/format';
 import { t } from '../i18n';
 
@@ -88,6 +89,59 @@ export default function Workers() {
                   {row.active_runs} / {slots}
                 </Tag>
               ),
+            },
+            {
+              title: t('当前任务'),
+              dataIndex: 'runs',
+              render: (runs: WorkerRun[]) =>
+                runs.length === 0 ? (
+                  <Typography.Text type="secondary">{t('空闲')}</Typography.Text>
+                ) : (
+                  <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                    {runs.map((run) => {
+                      const seconds = run.started_at
+                        ? Math.max(
+                            0,
+                            Math.floor(
+                              (Date.now() - new Date(run.started_at).getTime()) / 1000,
+                            ),
+                          )
+                        : null;
+                      return (
+                        <div key={run.id}>
+                          <Space size={8} wrap>
+                            <Typography.Text strong>
+                              {run.task_name || run.id.slice(0, 8)}
+                            </Typography.Text>
+                            {run.project_name && (
+                              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                {run.project_name}
+                              </Typography.Text>
+                            )}
+                            <Tag>{run.status}</Tag>
+                            {seconds != null && (
+                              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                {t('已运行 {duration}', {
+                                  duration: fmtDuration(seconds * 1000),
+                                })}
+                              </Typography.Text>
+                            )}
+                          </Space>
+                          <Progress
+                            percent={run.progress.percent}
+                            size="small"
+                            status="active"
+                            format={() =>
+                              run.progress.total
+                                ? `${run.progress.done}/${run.progress.total}`
+                                : t('准备中')
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </Space>
+                ),
             },
             {
               title: t('心跳'),

@@ -687,6 +687,20 @@ export interface PreflightResult {
   environment_name: string;
 }
 
+export interface WorkerRun {
+  id: string;
+  task_id: string | null;
+  task_name: string | null;
+  batch_id: string | null;
+  project_id: string | null;
+  project_name: string | null;
+  status: string;
+  started_at: string | null;
+  case_count: number;
+  /** 用例粒度进度：已跑完 / 总用例 */
+  progress: { done: number; total: number; percent: number };
+}
+
 export interface WorkerInfo {
   id: string;
   hostname: string | null;
@@ -696,6 +710,7 @@ export interface WorkerInfo {
   heartbeat_at: string | null;
   age_seconds: number;
   active_runs: number;
+  runs: WorkerRun[];
 }
 
 export interface WorkerStatus {

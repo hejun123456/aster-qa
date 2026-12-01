@@ -12,6 +12,8 @@ export function useResizablePercent(
   initial: number,
   min = 20,
   max = 80,
+  /** 面板在分栏右侧时打开：鼠标位置从左往右算，宽度要从右往左算 */
+  invert = false,
 ) {
   const [percent, setPercent] = useState(() => {
     try {
@@ -30,7 +32,8 @@ export function useResizablePercent(
   const updateFromClientX = (clientX: number) => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0) return;
-    const next = clamp(((clientX - rect.left) / rect.width) * 100, min, max);
+    const raw = ((clientX - rect.left) / rect.width) * 100;
+    const next = clamp(invert ? 100 - raw : raw, min, max);
     percentRef.current = next;
     setPercent(next);
   };
@@ -77,8 +80,9 @@ export function useResizablePercent(
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
       const step = event.shiftKey ? 5 : 1;
+      const delta = event.key === 'ArrowRight' ? step : -step;
       const next = clamp(
-        percentRef.current + (event.key === 'ArrowRight' ? step : -step),
+        percentRef.current + (invert ? -delta : delta),
         min,
         max,
       );

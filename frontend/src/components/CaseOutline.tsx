@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Grid, Input, Space, Tag, Tooltip, Tree, Typography, theme } from 'antd';
+import { Button, Input, Space, Tag, Tooltip, Tree, Typography, theme } from 'antd';
 import type { TreeDataNode } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import { t } from '../i18n';
@@ -19,7 +19,6 @@ interface CaseGroup {
 /** 用例/步骤目录：大 YAML 里按用例名、操作、断言快速定位。 */
 export default function CaseOutline({ steps, onJump }: Props) {
   const { token } = theme.useToken();
-  const screens = Grid.useBreakpoint();
   const [query, setQuery] = useState('');
   const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
@@ -125,6 +124,8 @@ export default function CaseOutline({ steps, onJump }: Props) {
     display: 'flex',
     flexDirection: 'column' as const,
     gap: 8,
+    height: '100%',
+    minHeight: 0,
   };
 
   if (!steps.length) {
@@ -171,22 +172,23 @@ export default function CaseOutline({ steps, onJump }: Props) {
         onChange={(event) => setQuery(event.target.value)}
       />
       {filtered.length ? (
-        <Tree
-          blockNode
-          showLine
-          className="qa-case-outline"
-          height={screens.lg ? 540 : 280}
-          treeData={treeData}
-          expandedKeys={expandedKeys}
-          selectedKeys={selectedKeys}
-          onExpand={(keys) => setExpandedKeys(keys.map(String))}
-          onSelect={(keys) => {
-            const key = String(keys[0] ?? '');
-            if (!key) return;
-            setSelectedKeys([key]);
-            onJump(key);
-          }}
-        />
+        <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+          <Tree
+            blockNode
+            showLine
+            className="qa-case-outline"
+            treeData={treeData}
+            expandedKeys={expandedKeys}
+            selectedKeys={selectedKeys}
+            onExpand={(keys) => setExpandedKeys(keys.map(String))}
+            onSelect={(keys) => {
+              const key = String(keys[0] ?? '');
+              if (!key) return;
+              setSelectedKeys([key]);
+              onJump(key);
+            }}
+          />
+        </div>
       ) : (
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           {t('没有匹配的用例或步骤')}

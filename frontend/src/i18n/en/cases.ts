@@ -62,6 +62,21 @@ export const cases: Record<string, string> = {
   '用 AI 生成用例': 'Generate test cases with AI',
   'AI 修改用例': 'Edit test case with AI',
   新建用例: 'New test case',
+  对话: 'Chat',
+  就绪: 'Ready',
+  思考中: 'Thinking',
+  '用自然语言描述，生成可执行用例':
+    'Describe it in natural language; generate a runnable test case',
+  '在左侧描述要测什么': 'Describe what to test on the left',
+  '模型生成后在这里预览步骤和 YAML':
+    'Preview the steps and YAML here once it is generated',
+  '可以试跑验证，再保存为用例': 'Run a trial, then save it as a test case',
+  保存用例: 'Save case',
+  用例目录: 'Case outline',
+  环境变量怎么用: 'How environment variables work',
+  '创建后可以真跑一遍验证效果': 'You can run it once after creating',
+  'AI 靠视觉定位元素，描述越具体越稳 —— 写「页面中央蓝色的登录按钮」，别写「登录按钮」。':
+    'AI locates elements visually, so the more specific the description the more stable it is — write “the blue sign-in button in the center of the page”, not “the sign-in button”.',
   '功能：{name}': 'Feature: {name}',
   告诉我你想测什么: 'Tell me what you want to test',
   '模型会把它写成可执行的用例，不需要懂 YAML，也不需要写选择器':
@@ -97,6 +112,16 @@ export const cases: Record<string, string> = {
   YAML: 'YAML',
   '用例 {n}：{name}': 'Case {n}: {name}',
   试跑到这里: 'Run up to here',
+  试跑: 'Run',
+  版本说明: 'Version note',
+  '保存后会记在这次版本里，方便以后查看和回滚':
+    'Saved with this version so you can review or roll back later',
+  '可留空，例如：手工补充登录失败断言':
+    'Optional, e.g. manually added sign-in failure assertions',
+  '版本说明会记在这次版本里，方便以后查看和回滚':
+    'The note is saved with this version for later review and rollback',
+  '可留空，例如：调整登录失败断言':
+    'Optional, e.g. adjusted sign-in failure assertions',
   缓存: 'Cache',
   深度定位: 'Deep locate',
   '超时 ms（默认 15000）': 'Timeout ms (default 15000)',
@@ -131,6 +156,7 @@ export const cases: Record<string, string> = {
   调整对话宽度: 'Resize chat panel',
   调整目录宽度: 'Resize outline',
   调整步骤列宽度: 'Resize steps column',
+  调整步骤宽度: 'Resize steps',
   本轮模式: 'Turn mode',
   改写: 'Rewrite',
   '续写（锁定前缀）': 'Append (lock prefix)',

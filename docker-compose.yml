@@ -73,10 +73,9 @@ services:
         DEBIAN_MIRROR: ${DEBIAN_MIRROR:-}
         PLAYWRIGHT_DOWNLOAD_HOST: ${PLAYWRIGHT_DOWNLOAD_HOST:-}
     restart: unless-stopped
-    # Docker Desktop（Mac/Windows）里容器默认出不了宿主机网络，
-    # 模型/被测应用在宿主机或局域网时，把 .env 的 WORKER_NETWORK 设成 host，
-    # 并把 WORKER_DATABASE_URL 指向 127.0.0.1（postgres 已发布端口）。
-    network_mode: ${WORKER_NETWORK:-bridge}
+    # 仅当需要 worker 使用宿主机网络时在 .env 设 WORKER_NETWORK=host，并配 WORKER_DATABASE_URL 连 127.0.0.1:5432。
+    # 默认不要 network_mode=bridge：那会脱离 compose 网络，worker 连不上 postgres 主机名，任务会一直「执行中」。
+    network_mode: ${WORKER_NETWORK}
     # 每秒并发受全局上限约束；这里只限制单个 worker 进程最多开几个槽位
     deploy:
       replicas: ${WORKER_REPLICAS:-1}
